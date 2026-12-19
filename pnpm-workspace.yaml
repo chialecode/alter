@@ -2,4 +2,8 @@ packages:
   - apps/*
   - packages/*
 
+# Windows uses NSIS. Omit the unused Squirrel installer and its build script.
+overrides:
+  "app-builder-lib@26>electron-builder-squirrel-windows": "-"
+
 saveExact: true

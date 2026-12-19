@@ -1,21 +1,31 @@
+/// <reference types="vite/client" />
+
+import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright-core';
 import { expect, it } from 'vitest';
-import { version } from '../package.json';
+import { productName, version } from '../package.json';
 
-it('opens the local build in an isolated Electron profile', async ({ onTestFinished }) => {
+const packaged = import.meta.env.MODE === 'packaged';
+const target = packaged ? 'Windows package' : 'local build';
+
+it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinished }) => {
   const profile = await mkdtemp(join(tmpdir(), 'alter-smoke-'));
   onTestFinished(() => rm(profile, { recursive: true, force: true, maxRetries: 3 }));
 
-  // The Electron package exports its executable path when loaded from Node.js.
-  const executablePath: string = createRequire(import.meta.url)('electron');
+  const executablePath: string = packaged
+    ? join(import.meta.dirname, '..', 'dist', 'win-unpacked', `${productName}.exe`)
+    : createRequire(import.meta.url)('electron');
+  const args = [`--user-data-dir=${profile}`];
+  if (!packaged) args.push('.');
   const launch = () =>
     electron.launch({
       executablePath,
-      args: [`--user-data-dir=${profile}`, '.'],
+      args,
       timeout: 15000,
     });
   let application = await launch();
@@ -27,6 +37,20 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
   expect(await page.getByText(`v${version}`, { exact: true }).isVisible()).toBe(true);
   expect(await page.evaluate(() => 'require' in window)).toBe(false);
   expect(await application.evaluate(({ app }) => app.getPath('userData'))).toBe(profile);
+  expect(await application.evaluate(({ app }) => app.isPackaged)).toBe(packaged);
+  if (packaged) {
+    expect(await application.evaluate(({ app }) => app.getName())).toBe(productName);
+    expect(await application.evaluate(({ app }) => app.getVersion())).toBe(version);
+    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize());
+    await promisify(execFile)(executablePath, args, { timeout: 5000 });
+    await expect
+      .poll(() =>
+        application.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().map((window) => window.isMinimized()),
+        ),
+      )
+      .toEqual([false]);
+  }
   expect(
     await page
       .locator('header')
@@ -57,6 +81,7 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
 
   application = await launch();
   const reopened = await application.firstWindow({ timeout: 5000 });
+  await reopened.context().setOffline(true);
   reopened.setDefaultTimeout(4000);
   await reopened.getByText('草稿已保存').waitFor();
   expect(await reopened.getByLabel('记录内容').inputValue()).toBe(`${original}\n`);
@@ -132,4 +157,20 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
   expect(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
     true,
   );
+
+  await application.close();
+  application = await launch();
+  const restored = await application.firstWindow({ timeout: 5000 });
+  restored.setDefaultTimeout(4000);
+  await restored.getByLabel('记录内容').waitFor();
+  await expect.poll(() => restored.getByLabel('记录内容').isEnabled()).toBe(true);
+  expect(await restored.getByLabel('记录内容').inputValue()).toBe('');
+  await restored.locator('nav').getByText('资料库').click();
+  const entries = restored.locator('.entry');
+  expect(await entries.count()).toBe(2);
+  await entries.locator('strong').filter({ hasText: sentence }).click();
+  expect(await restored.locator('article').textContent()).toBe(`${quote}风停了。`);
+  await restored.locator('nav').getByText('最近变更').click();
+  await restored.locator('.entry').click();
+  expect(await restored.locator('.added').innerText()).toContain('树影落在湖面。');
 }, 30000);

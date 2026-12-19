@@ -2,9 +2,12 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 
 export default defineConfig({
-  main: {},
+  main: {
+    build: { externalizeDeps: false, license: { fileName: 'licenses.md' } },
+  },
   preload: {},
   renderer: {
+    build: { license: { fileName: 'licenses.md' } },
     plugins: [
       react(),
       {

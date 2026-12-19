@@ -22,6 +22,14 @@
 
 [主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 仅公开版本、窗口主题、草稿、保存、扫描、定位与变化通知。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
 
+## Windows 打包
+
+[Windows 打包配置](../apps/desktop/electron-builder.yml) 使用 [electron-builder](https://www.electron.build/docs/nsis/)（MIT）和 NSIS 生成 x64 安装向导。复用本机已准备的 Electron 运行包。Windows 快捷方式和主进程共用应用标识 `app.alter.desktop`。桌面程序用 `ALTER` 作为用户数据目录名，卸载时保留该目录。
+
+[构建配置](../apps/desktop/electron.vite.config.ts) 将主进程和渲染页的 JavaScript 依赖及许可随构建产物写入 `out/`。应用归档只收录这些产物和包元数据。SQLite 由 Electron 提供，当前无需重建原生依赖。引入需要独立加载的运行时模块时，应同时调整打包清单与重建配置。
+
+[桌面测试](../apps/desktop/smoke/startup.test.ts) 的 packaged 模式直接启动安装包对应的解包程序，检查应用身份、版本、单实例唤回和重启后的资料。安装向导与卸载流程需在隔离的 Windows 用户环境另行验证。
+
 ## 桌面开发版的实现范围
 
 [工作区](../apps/desktop/src/renderer/Workspace.tsx) 统一布局标题栏、导航、主内容与可选面板。Electron 保留系统窗口按钮，页面根据系统预留区排列操作。阅读时的摘录使用 Markdown 引用和来源文件名，复用随手记的草稿与保存流程。文件名只记录摘录当时的位置。后续书籍引用需要资料 ID、版本和格式对应的定位信息，重排版后仍可核对原段。

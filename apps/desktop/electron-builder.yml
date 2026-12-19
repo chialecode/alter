@@ -1,0 +1,16 @@
+appId: app.alter.desktop
+electronDist: node_modules/electron/dist
+npmRebuild: false
+files:
+  - out/**
+  - "!node_modules/**"
+win:
+  signExecutable: false
+nsis:
+  artifactName: ALTER-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+  installerLanguages: [zh_CN, en_US]

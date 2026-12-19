@@ -41,7 +41,7 @@ ALTER 取意于 *alter ego*（另一个自我）和 *alter*（改变）。我希
 
 AI 对话是主要的沟通方式。我也可以直接写下一段话，保存到个人资料库。手写笔记是普通的 Markdown 文件，我可以在文件管理器里找到它，用自己喜欢的编辑器继续写。回到 ALTER 时，我能看到哪些笔记变了，具体改了哪几行。
 
-v0.0.1 桌面开发版已支持随手记、草稿恢复、Markdown 资料库和最近一次外部修改的逐行比对。按 Ctrl + Enter 保存为记录，点击左下角「本地资料库」打开笔记目录。在其他编辑器中修改文件后，回到「最近变更」查看差异。Windows 安装包仍在计划中，v0.1.0 接入模型。
+v0.0.1 桌面开发版已支持随手记、草稿恢复、Markdown 资料库和最近一次外部修改的逐行比对。按 Ctrl + Enter 保存为记录，点击左下角「本地资料库」打开笔记目录。在其他编辑器中修改文件后，回到「最近变更」查看差异。现在可以在 Windows x64 本地打包，v0.1.0 计划接入模型。
 
 在资料库打开一篇笔记，选中原文，点击标题栏的「边读边记」和「引用选中文字」。摘录与来源文件名会追加到随手记的本机草稿。写下想法后按 Ctrl + Enter，ALTER 会新建一条 Markdown 记录，原文仍在阅读区。
 
@@ -69,6 +69,17 @@ pnpm dev
 | `pnpm build` | 构建主进程、预加载脚本和 React 页面。 |
 | `pnpm test:desktop` | 使用独立临时配置启动上次构建，检查窗口、进程隔离、草稿恢复、保存、主题和文件变化。 |
 | `pnpm verify` | 顺序执行常规检查、构建和桌面冒烟测试。 |
+| `pnpm package:win` | 在 Windows x64 重新构建并生成安装包和可直接运行的程序目录。 |
+| `pnpm verify:win` | 执行 `pnpm verify`，使用同一份构建打包，再启动打包后的程序验证重复启动、草稿恢复、离线保存、摘录与外部变更。 |
+
+### Windows x64 试用
+
+按上面的步骤准备依赖和 Electron，关闭正在运行的开发窗口和上次的解包程序，运行 `pnpm verify:win`。首次打包时 electron-builder 需要下载并缓存 7-Zip、NSIS 及其资源。打包命令仅在本机生成未签名产物。
+
+- 直接运行 `apps/desktop/dist/win-unpacked/ALTER.exe`。复制到其他电脑时一并带上整个 `win-unpacked` 目录。
+- 需要安装时运行 `apps/desktop/dist/ALTER-Setup-<版本>-x64.exe`。安装向导默认选择当前用户，卸载配置保留用户数据。
+
+安装版和解包版共用当前 Windows 用户的 `%APPDATA%\ALTER`。开发服务器使用 `%APPDATA%\ALTER Development`。各自的 Markdown 文件在 `Vault\Notes`，草稿与变更快照在 `workspace.sqlite`。自动化测试使用独立的临时目录。
 
 ### 离线与换机
 

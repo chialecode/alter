@@ -10,6 +10,8 @@
     "setup:desktop": "pnpm --filter @alter/desktop exec install-electron",
     "dev": "pnpm --filter @alter/desktop dev",
     "build": "pnpm --filter @alter/desktop build",
+    "package:win": "pnpm build && pnpm --filter @alter/desktop package:win",
+    "verify:win": "pnpm verify && pnpm --filter @alter/desktop package:win && pnpm --filter @alter/desktop test:packaged",
     "format": "biome check --write .",
     "lint": "biome ci --error-on-warnings .",
     "typecheck": "tsc --noEmit && pnpm --filter @alter/desktop typecheck",

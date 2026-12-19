@@ -6,6 +6,11 @@ if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', join(app.getPath('appData'), 'ALTER Development'));
 }
 
+if (process.platform === 'win32' && app.isPackaged) {
+  // Match the Start menu shortcut created by the Windows installer.
+  app.setAppUserModelId('app.alter.desktop');
+}
+
 function overlay() {
   return {
     height: 44,
