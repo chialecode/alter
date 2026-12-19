@@ -20,7 +20,7 @@
 
 工作区由根目录的质量工具和 [桌面应用](../apps/desktop/package.json) 组成。[electron-vite](https://electron-vite.org/) 统一构建主进程、预加载脚本和渲染页面，可复用 Vite 的 React 插件。[Biome](https://biomejs.dev/) 在本地完成格式与静态检查。[Vitest](https://vitest.dev/) 运行仓库检查和桌面测试，后者通过 [Playwright 的 Electron 接口](https://playwright.dev/docs/api/class-electron) 启动项目自身的运行包。锁定版本见 [pnpm 锁文件](../pnpm-lock.yaml)。TypeScript 使用 Apache-2.0，Biome 可选 MIT 或 Apache-2.0，Playwright Core 使用 Apache-2.0，pnpm、Electron、React、Vite、electron-vite 和 Vitest 使用 MIT。
 
-[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 公开版本、窗口主题、草稿、记录保存与扫描、文件定位、变化通知、会话与历史查询、提问与停止、回答更新，以及 DeepSeek 密钥设置与配置状态查询。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
+[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期和用户数据目录选择。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 公开版本、窗口主题、草稿、记录保存与扫描、文件定位、变化通知、会话与历史查询、提问与停止、回答更新，以及 DeepSeek 密钥设置与配置状态查询。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
 
 ## Windows 打包
 
@@ -30,7 +30,7 @@
 
 [桌面测试](../apps/desktop/smoke/startup.test.ts) 的 packaged 模式直接启动安装包对应的解包程序，检查应用身份、版本、单实例唤回和重启后的资料。安装向导与卸载流程需在隔离的 Windows 用户环境另行验证。
 
-## 桌面开发版的实现范围
+## 桌面实现范围
 
 [窗口布局](../apps/desktop/src/main/layout.ts) 由主进程在关闭时写入当前用户数据目录的 `window.json`，记录普通窗口的边界和最大化状态。再次启动时根据显示器可用区域校正边界。Windows 在非整数缩放时会向外取整，用户未调整窗口时复用已保存的尺寸，避免逐次放大。配置损坏时按默认尺寸启动。
 
@@ -97,7 +97,7 @@
 | 本机应用状态 | 当前资料库位置、窗口状态、主题、设备标识、未发送草稿 | 使用系统应用数据目录，草稿按资料库隔离，随用户清空或确认保存而更新。 |
 | 可重建数据 | 搜索索引、缩略图和临时缓存 | 按资料库分开，可从原始资料重新生成。 |
 
-由桌面端在启动时解析数据位置，开发、测试和正式环境分别使用独立目录。首次启动自动建库。曾经打开的资料库缺失或离线时显示原位置和重连入口，避免把临时断连显示成空库。以后支持便携模式时，由启动配置指定根目录，设备凭据仍交给系统保管。
+Windows 的安装版、解包版和源码共用 `%LOCALAPPDATA%\ALTER`。主进程在申请单实例锁前将 Electron 的 `userData` 和 `sessionData` 指向此目录。显式指定 `--user-data-dir` 时由 Electron 优先使用指定目录。首次打开新目录时自动建立空白资料库，后续启动沿用其中的资料和设置。自动化测试使用临时目录。
 
 ## 从输入到正式记录
 

@@ -40,6 +40,7 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   expect(await page.getByText(`v${version}`, { exact: true }).isVisible()).toBe(true);
   expect(await page.evaluate(() => 'require' in window)).toBe(false);
   expect(await application.evaluate(({ app }) => app.getPath('userData'))).toBe(profile);
+  expect(await application.evaluate(({ app }) => app.getPath('sessionData'))).toBe(profile);
   expect(await application.evaluate(({ app }) => app.isPackaged)).toBe(packaged);
   if (packaged) {
     expect(await application.evaluate(({ app }) => app.getName())).toBe(productName);
@@ -90,6 +91,24 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
     return window.getBounds();
   });
   await application.close();
+
+  // Only test the default after checking the build version with an explicit profile.
+  if (process.platform === 'win32') {
+    const local = await mkdtemp(join(profile, 'local-'));
+    application = await electron.launch({
+      executablePath,
+      args: args.slice(1),
+      env: { ...process.env, LOCALAPPDATA: local },
+      timeout: 15000,
+    });
+    const fresh = await application.firstWindow({ timeout: 5000 });
+    const root = join(local, 'ALTER');
+    expect(await application.evaluate(({ app }) => app.getPath('userData'))).toBe(root);
+    expect(await application.evaluate(({ app }) => app.getPath('sessionData'))).toBe(root);
+    expect(await fresh.getByLabel('记录内容').inputValue()).toBe('');
+    expect(await readdir(join(root, 'Vault', 'Notes'))).toEqual([]);
+    await application.close();
+  }
 
   application = await launch();
   const reopened = await application.firstWindow({ timeout: 5000 });

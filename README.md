@@ -41,7 +41,7 @@ ALTER 取意于 *alter ego*（另一个自我）和 *alter*（改变）。我希
 
 AI 对话是主要的沟通方式。我也可以直接写下一段话，保存到个人资料库。手写笔记是普通的 Markdown 文件，我可以在文件管理器里找到它，用自己喜欢的编辑器继续写。回到 ALTER 时，我能看到哪些笔记变了，具体改了哪几行。
 
-0.1.0-dev.6 支持 DeepSeek Flash 和 DeepSeek V4 Pro。点击侧栏底部「设置」，在本机填写 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。在对话输入框左下角选择模型，按 Ctrl + Enter 或点击「发送」提交问题。发送包含本次输入和当前对话路径中已完成的问答。点击「对话历史」可按日期浏览，搜索标题、提问和回答。点击「新对话」从空白上下文开始。
+0.1.0 支持 DeepSeek Flash 和 DeepSeek V4 Pro。点击侧栏底部「设置」，在本机填写 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。在对话输入框左下角选择模型，按 Ctrl + Enter 或点击「发送」提交问题。发送包含本次输入和当前对话路径中已完成的问答。点击「对话历史」可按日期浏览，搜索标题、提问和回答。点击「新对话」从空白上下文开始。
 
 鼠标悬停或用 Tab 聚焦消息下方的图标可查看操作名称。
 
@@ -77,7 +77,7 @@ pnpm setup:desktop
 pnpm dev
 ```
 
-首次安装从 npm 获取依赖，第二步准备当前系统和架构的 Electron 运行包。开发服务器只监听回环地址。关闭开发窗口后再验证构建，两个命令共用 `apps/desktop/out/` 输出目录。
+首次安装从 npm 获取依赖，第二步准备当前系统和架构的 Electron 运行包。开发服务器只监听回环地址。Windows 上 `pnpm dev` 与安装版默认共用笔记、对话、草稿和密钥，运行前先退出安装版。主题、模型选择等界面偏好由浏览器按页面来源分别保存。关闭开发窗口后再验证构建，两个命令共用 `apps/desktop/out/` 输出目录。
 
 | 根目录命令 | 用途 |
 | --- | --- |
@@ -108,9 +108,9 @@ $installer = Start-Process -FilePath $setup.Path -ArgumentList '/S','/currentuse
 if ($installer.ExitCode -ne 0) { throw "ALTER 安装失败，退出码 $($installer.ExitCode)" }
 ```
 
-安装版和解包版共用当前 Windows 用户的 `%APPDATA%\ALTER`。开发服务器使用 `%APPDATA%\ALTER Development`。各自的 Markdown 文件在 `Vault\Notes`，随手记草稿与变更快照在 `workspace.sqlite`，对话与对话草稿在 `conversations.sqlite`。数据库以明文保存。密钥经系统加密后保存在本机 `deepseek.key`。换机时在新设备重新配置密钥。自动化测试使用临时目录、合成密钥和模拟响应。
+当前用户默认安装路径为 `%LOCALAPPDATA%\Programs\ALTER\ALTER.exe`。安装版、解包版和源码启动共用 `%LOCALAPPDATA%\ALTER`，首次启动创建空白资料库。Markdown 文件在 `Vault\Notes`，随手记草稿与变更快照在 `workspace.sqlite`，对话与对话草稿在 `conversations.sqlite`。数据库以明文保存。密钥经系统加密后保存在本机 `deepseek.key`。首次使用对话时在设置中配置密钥。
 
-当前用户默认安装位置为 `%LOCALAPPDATA%\Programs\ALTER`。需要独立的用户数据目录时，复制一份快捷方式，在「目标」的程序路径后追加空格和 `--user-data-dir="<本机专用目录的绝对路径>"`。使用这份快捷方式启动即可持续使用指定目录。新目录从空白状态开始，原快捷方式仍打开默认目录。
+需要独立的用户数据目录时，复制一份快捷方式，在「目标」的程序路径后追加空格和 `--user-data-dir="<本机专用目录的绝对路径>"`。该参数优先于默认目录。自动化测试使用临时目录、合成密钥和模拟响应。
 
 ### 离线与换机
 

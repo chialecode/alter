@@ -1,10 +1,21 @@
-import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
 import { rememberLayout } from './layout';
 import { registerWorkspace } from './workspace';
 
-if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
-  app.setPath('userData', join(app.getPath('appData'), 'ALTER Development'));
+if (process.platform === 'win32' && !app.commandLine.getSwitchValue('user-data-dir')) {
+  try {
+    const local = process.env.LOCALAPPDATA;
+    if (!local || !isAbsolute(local)) throw new Error('Invalid LOCALAPPDATA');
+    const profile = join(local, 'ALTER');
+    mkdirSync(profile, { recursive: true });
+    app.setPath('userData', profile);
+    app.setPath('sessionData', profile);
+  } catch {
+    dialog.showErrorBox('无法打开 ALTER 用户数据', '请检查 LOCALAPPDATA 目录及其写入权限。');
+    process.exit(1);
+  }
 }
 
 if (process.platform === 'win32' && app.isPackaged) {
