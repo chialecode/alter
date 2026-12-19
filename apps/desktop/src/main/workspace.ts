@@ -46,6 +46,10 @@ export function registerWorkspace() {
     });
   }
   handle('chat:view', (value) => conversations().view(z.uuid().nullable().parse(value)));
+  handle('chat:branch', (value) => {
+    const { thread, source } = z.object({ thread: z.uuid(), source: z.uuid() }).parse(value);
+    return conversations().branchFromReply(thread, source);
+  });
   handle('chat:history', (value) => conversations().history(z.string().max(200).parse(value)));
   handle('chat:configured', configured);
   handle('chat:draft', (value) => conversations().updateDraft(question.parse(value)));

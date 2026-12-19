@@ -1,5 +1,7 @@
 import {
   ArrowUp,
+  Check,
+  Copy,
   Settings as Gear,
   GitBranch,
   Globe,
@@ -7,6 +9,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Send,
   Square,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -25,6 +28,29 @@ function updateTurn(view: ChatView, turn: Turn): ChatView {
 
 function branchQuestion(thread: string, turn: Turn): Question {
   return { thread, source: turn.id, id: crypto.randomUUID(), text: turn.text };
+}
+
+function CopyReply({ answer }: { answer: string }) {
+  const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(''), 1800);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(answer);
+      setFeedback('已复制');
+    } catch {
+      setFeedback('复制失败，请手动选择文本');
+    }
+  }
+  return (
+    <button type="button" aria-label="复制回答" onClick={copy}>
+      {feedback === '已复制' ? <Check /> : <Copy />}
+      {feedback && <span role="status">{feedback}</span>}
+    </button>
+  );
 }
 
 export function Chat({
@@ -67,28 +93,34 @@ export function Chat({
   const source = view?.draft.source;
   const turns = view?.turns ?? [];
   const editIndex = turns.findIndex((turn) => turn.id === source);
-  const title = turns.find((turn) => turn.thread === view?.draft.thread)?.text;
   const last = turns.at(-1);
+  const title = turns.find((turn) => turn.thread === view?.draft.thread)?.text ?? last?.text;
   const answering = last?.status === 'streaming';
   const busy = sending || answering || loading;
 
-  const open = useCallback(async (id: string | null, target?: string) => {
-    setLoading(true);
-    setError('');
-    try {
-      const next = await api.chatView(id);
-      returnTo.current = target ?? null;
-      follow.current = true;
-      latest.current = next.draft;
-      setView(next);
-      setWeb(false);
-      setHistory(false);
-    } catch {
-      setError('无法打开对话，请检查本机存储。');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const open = useCallback(
+    async (id: string | null, options?: { target?: string; fromReply?: string }) => {
+      setLoading(true);
+      setError('');
+      try {
+        const next =
+          id && options?.fromReply
+            ? await api.branchFromReply(id, options.fromReply)
+            : await api.chatView(id);
+        returnTo.current = options?.target ?? null;
+        follow.current = true;
+        latest.current = next.draft;
+        setView(next);
+        setWeb(false);
+        setHistory(false);
+      } catch {
+        setError('无法打开对话，请检查本机存储。');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
   useEffect(() => {
     const unsubscribe = api.onTurn((turn) => {
       setView((current) =>
@@ -100,13 +132,13 @@ export function Chat({
   useEffect(() => {
     if (visible && !view) void open(null);
   }, [visible, view, open]);
-  const editing = visible && !!view && !loading && !history;
+  const editingThread = visible && !loading && !history ? view?.draft.thread : undefined;
   useEffect(() => {
     const field = input.current;
-    if (!editing || !field) return;
+    if (!editingThread || !field) return;
     field.focus();
     if (source) field.setSelectionRange(field.value.length, field.value.length);
-  }, [editing, source]);
+  }, [editingThread, source]);
   useEffect(() => {
     const area = scroll.current;
     const target = returnTo.current ?? source;
@@ -215,7 +247,9 @@ export function Chat({
               type="button"
               className="origin"
               disabled={busy || dirty}
-              onClick={() => view.origin && void open(view.origin.parent, view.origin.source)}
+              onClick={() =>
+                view.origin && void open(view.origin.parent, { target: view.origin.source })
+              }
             >
               <GitBranch />
               原对话
@@ -271,6 +305,47 @@ export function Chat({
                     <p className="prompt" aria-current={turn.id === source}>
                       {turn.text}
                     </p>
+                    {turn.status !== 'streaming' && !source && (
+                      <div className="row turn-actions prompt-actions">
+                        <button
+                          type="button"
+                          aria-label="编辑提问"
+                          disabled={busy || dirty}
+                          onClick={() => {
+                            follow.current = true;
+                            setWeb(false);
+                            setError('');
+                            void persist(branchQuestion(view.draft.thread, turn));
+                          }}
+                        >
+                          <Pencil />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || dirty}
+                          aria-label="重新生成"
+                          onClick={() => void send(branchQuestion(view.draft.thread, turn))}
+                        >
+                          <RotateCcw />
+                        </button>
+                        {turn === last && turn.status !== 'complete' && (
+                          <button
+                            type="button"
+                            aria-label="重新发送"
+                            disabled={busy || dirty}
+                            onClick={() =>
+                              void send({
+                                thread: view.draft.thread,
+                                id: crypto.randomUUID(),
+                                text: turn.text,
+                              })
+                            }
+                          >
+                            <Send />
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div className="speaker row">
                       <span className="mark" />
                       ALTER <small>{models[turn.model as Model] ?? turn.model}</small>
@@ -282,44 +357,17 @@ export function Chat({
                     {turn.status !== 'complete' && turn.status !== 'streaming' && (
                       <small>{turn.error || '已停止生成'}</small>
                     )}
-                    {turn.status !== 'streaming' && !source && (
+                    {turn.answer && turn.status !== 'streaming' && (
                       <div className="row turn-actions">
-                        <button
-                          type="button"
-                          disabled={busy || dirty}
-                          onClick={() => {
-                            follow.current = true;
-                            setWeb(false);
-                            setError('');
-                            void persist(branchQuestion(view.draft.thread, turn));
-                          }}
-                        >
-                          <Pencil />
-                          编辑提问
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || dirty}
-                          title="使用当前模型在新分支中回答，保留原对话"
-                          onClick={() => void send(branchQuestion(view.draft.thread, turn))}
-                        >
-                          <RotateCcw />
-                          重新生成
-                        </button>
-                        {turn === last && turn.status !== 'complete' && (
+                        <CopyReply answer={turn.answer} />
+                        {turn.status === 'complete' && !source && (
                           <button
                             type="button"
-                            className="quiet"
+                            aria-label="分支到新聊天"
                             disabled={busy || dirty}
-                            onClick={() =>
-                              void send({
-                                thread: view.draft.thread,
-                                id: crypto.randomUUID(),
-                                text: turn.text,
-                              })
-                            }
+                            onClick={() => void open(view.draft.thread, { fromReply: turn.id })}
                           >
-                            重新发送
+                            <GitBranch />
                           </button>
                         )}
                       </div>

@@ -191,6 +191,14 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
     await history.getByLabel('搜索对话').fill('不存在的对话内容');
     await history.getByText('没有找到匹配的对话').waitFor();
     await history.getByLabel('清空搜索').click();
+    await history.locator('.history-item').filter({ hasText: '从第二个回答出发' }).click();
+    await history.getByText('回答 11', { exact: true }).waitFor();
+    expect(await history.locator('.reply').allTextContents()).toEqual([
+      '你好，春天。',
+      '回答 5',
+      '回答 11',
+    ]);
+    await history.getByLabel('对话历史').click();
     await history.getByLabel('搜索对话').fill('分支追问');
     await history.locator('.history-item').filter({ hasText: '分支追问' }).click();
     await history.getByText('回答 9', { exact: true }).waitFor();

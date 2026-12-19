@@ -5,6 +5,7 @@ import type { Turn } from '../shared/workspace';
 contextBridge.exposeInMainWorld('alter', {
   version,
   chatView: (thread) => ipcRenderer.invoke('chat:view', thread),
+  branchFromReply: (thread, source) => ipcRenderer.invoke('chat:branch', { thread, source }),
   updateQuestion: (question) => ipcRenderer.invoke('chat:draft', question),
   cancelEdit: (thread) => ipcRenderer.invoke('chat:cancel-edit', thread),
   setDeepSeekKey: (key) => ipcRenderer.invoke('chat:key', key),

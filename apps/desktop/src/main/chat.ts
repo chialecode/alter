@@ -36,6 +36,13 @@ export class Chat {
         CREATE TABLE IF NOT EXISTS branches (
           thread TEXT PRIMARY KEY, parent TEXT NOT NULL, source TEXT NOT NULL REFERENCES turns(id)
         );
+        CREATE TABLE IF NOT EXISTS reply_branches (
+          thread TEXT PRIMARY KEY, parent TEXT NOT NULL, source TEXT NOT NULL REFERENCES turns(id), created INTEGER NOT NULL
+        );
+        CREATE TEMP VIEW origins AS
+          SELECT thread, parent, source, 0 AS include_source FROM branches
+          UNION ALL
+          SELECT thread, parent, source, 1 FROM reply_branches;
         CREATE TABLE IF NOT EXISTS edits (
           thread TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES turns(id), id TEXT NOT NULL, text TEXT NOT NULL
         );
@@ -48,14 +55,14 @@ export class Chat {
   }
 
   private turns(thread: string) {
-    // Follow the owner of the replaced turn. It can be an ancestor of the displayed thread.
+    // The source can belong to an ancestor. Only a branch from a reply includes that turn.
     const rows = this.db
       .prepare(`
         WITH RECURSIVE path(thread, cutoff) AS (
           SELECT ?, NULL
           UNION
-          SELECT t.thread, t.rowid FROM path p
-          JOIN branches b ON b.thread=p.thread JOIN turns t ON t.id=b.source
+          SELECT t.thread, t.rowid + b.include_source FROM path p
+          JOIN origins b ON b.thread=p.thread JOIN turns t ON t.id=b.source
         )
         SELECT t.*, s.result FROM path p JOIN turns t ON t.thread=p.thread
         LEFT JOIN turn_search s ON s.turn=t.id
@@ -82,11 +89,16 @@ export class Chat {
             max(1, instr(lower(h.text || char(10) || h.answer), lower(:query)) - 25), 160)
           END AS preview
         FROM summary s
-        LEFT JOIN branches b ON b.thread = s.thread
+        LEFT JOIN origins b ON b.thread = s.thread
         JOIN turns f ON f.rowid = s.first
         JOIN turns l ON l.rowid = s.last
         JOIN turns h ON h.rowid = s.hit
-        ORDER BY s.last DESC
+        UNION ALL
+        SELECT b.thread, b.parent, substr(trim(t.text), 1, 80), b.created, 0, '等待追问'
+        FROM reply_branches b JOIN turns t ON t.id=b.source
+        WHERE NOT EXISTS (SELECT 1 FROM turns WHERE thread=b.thread)
+          AND instr(lower(t.text),lower(:query)) > 0
+        ORDER BY updated DESC
     `)
       .all({ query: query.trim() }) as unknown as Thread[];
   }
@@ -121,7 +133,9 @@ export class Chat {
       this.active?.turn.thread ??
       this.db
         .prepare(
-          'SELECT thread FROM drafts WHERE NOT EXISTS (SELECT 1 FROM turns WHERE turns.thread=drafts.thread) LIMIT 1',
+          `SELECT thread FROM drafts
+           WHERE NOT EXISTS (SELECT 1 FROM turns WHERE turns.thread=drafts.thread)
+             AND NOT EXISTS (SELECT 1 FROM origins WHERE origins.thread=drafts.thread) LIMIT 1`,
         )
         .get()?.thread;
     const thread = typeof pending === 'string' ? pending : randomUUID();
@@ -129,12 +143,25 @@ export class Chat {
     const draft = edit
       ? { thread, id: String(edit.id), text: String(edit.text), source: String(edit.source) }
       : this.draft(thread);
-    const branch = this.db.prepare('SELECT parent,source FROM branches WHERE thread=?').get(thread);
+    const branch = this.db.prepare('SELECT parent,source FROM origins WHERE thread=?').get(thread);
     const origin = branch ? { parent: String(branch.parent), source: String(branch.source) } : null;
     const turns = this.turns(thread);
     const last = turns.at(-1);
     if (last?.status === 'streaming' && last.id !== this.active?.turn.id) last.status = 'stopped';
     return { turns, draft, origin };
+  }
+
+  branchFromReply(parent: string, source: string): ChatView {
+    if (this.active) throw new Error('Busy');
+    const turns = this.turns(parent);
+    const index = turns.findIndex((turn) => turn.id === source);
+    if (turns[index]?.status !== 'complete') throw new Error('Expected a completed reply');
+    const thread = randomUUID();
+    const draft = { thread, id: randomUUID(), text: '' };
+    this.db
+      .prepare('INSERT INTO reply_branches VALUES (?,?,?,?)')
+      .run(thread, parent, source, Date.now());
+    return { turns: turns.slice(0, index + 1), draft, origin: { parent, source } };
   }
 
   start(question: Question, key: string, options: SendOptions) {

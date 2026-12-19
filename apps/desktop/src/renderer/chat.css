@@ -91,14 +91,52 @@
   color: var(--soft);
   gap: 6px;
 }
+.turn-actions {
+  gap: 2px;
+  margin-inline: -6px;
+}
+.prompt-actions {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
 .turn-actions :where(button) {
-  gap: 5px;
-  padding: 6px;
+  padding: 8px;
+  anchor-scope: --message-action;
+  anchor-name: --message-action;
+}
+.turn-actions :where(button:is(:hover, :focus-visible))::after,
+.turn-actions [role="status"] {
+  position: fixed;
+  position-anchor: --message-action;
+  left: anchor(left);
+  top: calc(anchor(bottom) + 4px);
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  z-index: 2;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 5px 9px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 12px;
+  border-radius: 7px;
+}
+.turn-actions :where(button:not(:has([role="status"])):is(:hover, :focus-visible))::after {
+  content: attr(aria-label);
+}
+.prompt-actions :where(button)::after {
+  left: auto;
+  right: anchor(right);
 }
 .turn-actions :where(button:disabled) {
   opacity: 0.5;
 }
-.turn-actions .lucide,
+.turn-actions .lucide {
+  width: 16px;
+  height: 16px;
+}
 .edit-heading .lucide {
   width: 14px;
   height: 14px;
@@ -117,6 +155,9 @@
   margin: 24px 0 10px;
   font: 15px var(--serif);
   letter-spacing: 0.08em;
+}
+.prompt-actions + .speaker {
+  margin-top: 10px;
 }
 .speaker .mark {
   width: 16px;

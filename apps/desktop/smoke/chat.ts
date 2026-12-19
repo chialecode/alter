@@ -80,6 +80,21 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await input.press('Control+Enter');
   await page.getByText('你好，春天。', { exact: true }).waitFor();
   await page.getByText('已联网搜索', { exact: true }).waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: async (text: string) => {
+        Object.assign(window, { copiedAnswer: text });
+      },
+    });
+  });
+  const copy = page.getByRole('button', { name: '复制回答' });
+  await copy.hover();
+  expect(await copy.evaluate((button) => getComputedStyle(button, '::after').content)).toContain(
+    '复制回答',
+  );
+  await copy.click();
+  await page.getByText('已复制', { exact: true }).waitFor();
+  expect(await page.evaluate(() => Reflect.get(window, 'copiedAnswer'))).toBe('**你好，春天。**');
   expect(await page.locator('.reply strong').innerText()).toBe('你好，春天。');
   expect(await page.getByLabel('联网搜索').getAttribute('aria-pressed')).toBe('false');
   await input.fill('继续');
@@ -87,7 +102,10 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await page.getByText('未完的回答', { exact: true }).waitFor();
   await page.getByText('停止生成').click();
   await page.getByText('已停止生成').waitFor();
-  await page.getByText('重新发送').click();
+  const fork = page.getByRole('button', { name: '分支到新聊天' });
+  expect(await fork.count()).toBe(1);
+  expect(await copy.count()).toBe(2);
+  await page.getByRole('button', { name: '重新发送' }).click();
   await page.getByText(/密钥无效/).waitFor();
   expect(await page.locator('body').innerText()).not.toContain('sensitive error body');
   await page.getByRole('button', { name: '编辑提问' }).last().click();
@@ -134,6 +152,12 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await expect(
     page.evaluate(
       (question) => window.alter.ask(question, { model: 'deepseek-flash', web: false }),
+      foreignSource,
+    ),
+  ).rejects.toThrow('Workspace operation failed');
+  await expect(
+    page.evaluate(
+      ({ thread, source }) => window.alter.branchFromReply(thread, source),
       foreignSource,
     ),
   ).rejects.toThrow('Workspace operation failed');
@@ -193,6 +217,31 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   }
   expect(await input.inputValue()).toBe('原对话的私有草稿');
   expect(await page.locator('.prompt').allTextContents()).toEqual(['新问题', '第二问', '第三问']);
+  await fork.nth(1).click();
+  await original.waitFor();
+  await expect.poll(() => input.evaluate((field) => field === document.activeElement)).toBe(true);
+  expect(await page.locator('.prompt').allTextContents()).toEqual(['新问题', '第二问']);
+  expect(await input.inputValue()).toBe('');
+  expect(await requests()).toHaveLength(10);
+  await input.fill('待发送的分支问题');
+  await page.getByText('草稿已保存').waitFor();
+  await page.getByText('新对话', { exact: true }).click();
+  await page.getByText('想聊点什么？').waitFor();
+  await page.getByLabel('对话历史').click();
+  await page.locator('.history-item').filter({ hasText: '等待追问' }).click();
+  await expect.poll(() => input.inputValue()).toBe('待发送的分支问题');
+  await submit('从第二个回答出发', '回答 11');
+  expect((await requests()).at(-1)).toMatchObject({
+    messages: [
+      ...prefix.slice(0, 2),
+      { role: 'user', content: '第二问' },
+      { role: 'assistant', content: '回答 5' },
+      { role: 'user', content: '从第二个回答出发' },
+    ],
+  });
+  await original.click();
+  await page.getByText('回答 6', { exact: true }).waitFor();
+  expect(await input.inputValue()).toBe('原对话的私有草稿');
   await page.getByLabel('模型设置', { exact: true }).click();
   expect(await page.locator('#provider-key').inputValue()).toBe('');
   await page.getByText('移除密钥').click();
@@ -216,5 +265,5 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await page.locator('.preferences').waitFor({ state: 'hidden' });
   await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
   expect((await readFile(join(profile, 'conversations.sqlite'))).includes(key)).toBe(false);
-  expect(await requests()).toHaveLength(10);
+  expect(await requests()).toHaveLength(11);
 }

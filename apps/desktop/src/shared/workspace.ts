@@ -58,6 +58,7 @@ export interface Workspace {
   history(query: string): Promise<Thread[]>;
   hasDeepSeekKey(): Promise<boolean>;
   chatView(thread: string | null): Promise<ChatView>;
+  branchFromReply(thread: string, source: string): Promise<ChatView>;
   updateQuestion(question: Question): Promise<void>;
   cancelEdit(thread: string): Promise<Question>;
   setDeepSeekKey(key: string | null): Promise<void>;
