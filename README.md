@@ -41,7 +41,7 @@ ALTER 取意于 *alter ego*（另一个自我）和 *alter*（改变）。我希
 
 AI 对话是主要的沟通方式。我也可以直接写下一段话，保存到个人资料库。手写笔记是普通的 Markdown 文件，我可以在文件管理器里找到它，用自己喜欢的编辑器继续写。回到 ALTER 时，我能看到哪些笔记变了，具体改了哪几行。
 
-0.1.0-dev.5 支持 DeepSeek Flash 和 DeepSeek V4 Pro。点击侧栏底部「设置」，在本机填写 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。在对话输入框左下角选择模型，按 Ctrl + Enter 或点击「发送」提交问题。发送包含本次输入和当前对话路径中已完成的问答。点击「对话历史」可按日期浏览，搜索标题、提问和回答。点击「新对话」从空白上下文开始。
+0.1.0-dev.6 支持 DeepSeek Flash 和 DeepSeek V4 Pro。点击侧栏底部「设置」，在本机填写 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。在对话输入框左下角选择模型，按 Ctrl + Enter 或点击「发送」提交问题。发送包含本次输入和当前对话路径中已完成的问答。点击「对话历史」可按日期浏览，搜索标题、提问和回答。点击「新对话」从空白上下文开始。
 
 鼠标悬停或用 Tab 聚焦消息下方的图标可查看操作名称。
 
