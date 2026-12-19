@@ -4,7 +4,7 @@
   "description": "ALTER 个人资料与阅读工作区",
   "author": "ALTER",
   "private": true,
-  "version": "0.0.1-dev.0",
+  "version": "0.1.0-dev.1",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -16,9 +16,11 @@
   },
   "dependencies": {
     "diff": "9.0.0",
+    "eventsource-parser": "4.1.3",
     "lucide-react": "1.94.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

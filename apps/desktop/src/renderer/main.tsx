@@ -1,8 +1,10 @@
 import {
   ArrowUp,
+  Settings as Gear,
   HardDrive,
   History,
   LibraryBig,
+  MessagesSquare,
   Monitor,
   Moon,
   PanelRight,
@@ -13,19 +15,21 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Draft, Note } from '../shared/workspace';
+import type { Draft, Model, Note } from '../shared/workspace';
+import { Chat } from './Chat';
 import { Landscape } from './Landscape';
 import { Detail, FileInfo, List, title, useReadingPosition } from './Notebook';
+import { Settings } from './Settings';
 import { Workspace } from './Workspace';
 import './style.css';
 
-const pages = { write: '随手记', library: '资料库', changes: '最近变更' };
+const pages = { chat: '对话', write: '随手记', library: '资料库', changes: '最近变更' };
 type Page = keyof typeof pages;
 const themes = { system: '跟随系统', light: '浅色', dark: '深色' };
 const accents = { clay: '陶土橙', pine: '松绿', iris: '鸢尾蓝' };
 const api = window.alter;
 
-function Appearance() {
+function useAppearance() {
   const [theme, setTheme] = useState(localStorage.getItem('theme') ?? 'system');
   const [accent, setAccent] = useState(localStorage.getItem('accent') ?? 'clay');
   useEffect(() => {
@@ -68,6 +72,34 @@ function Appearance() {
 }
 
 function App() {
+  const appearance = useAppearance();
+  const [settings, setSettings] = useState(false);
+  const [configured, setConfigured] = useState<boolean>();
+  const [model, setModel] = useState<Model>(
+    localStorage.getItem('model') === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : 'deepseek-flash',
+  );
+  const preferences = {
+    model,
+    configured,
+    setConfigured,
+    choose: (value: Model) => {
+      setModel(value);
+      localStorage.setItem('model', value);
+    },
+  };
+  useEffect(() => {
+    void api
+      .hasDeepSeekKey()
+      .then(setConfigured)
+      .catch(() => setConfigured(undefined));
+  }, []);
+  function showSettings() {
+    setSettings(true);
+  }
+  function closeSettings() {
+    setSettings(false);
+  }
+
   const [dock, changeDock] = useState<'info' | 'note' | null>(null);
   const reading = useReadingPosition();
   function setDock(next: typeof dock) {
@@ -76,7 +108,9 @@ function App() {
     changeDock(next);
   }
   const [saved, setSaved] = useState(false);
-  const [page, setPage] = useState<Page>('write');
+  const [page, setPage] = useState<Page>(
+    localStorage.getItem('entry') === 'chat' ? 'chat' : 'write',
+  );
   const [fold, setFold] = useState(localStorage.getItem('fold') === 'yes');
   const [notes, setNotes] = useState<Note[]>([]);
   const [selection, select] = useState<Pick<Note, 'id' | 'path'> | null>(null);
@@ -131,11 +165,13 @@ function App() {
   }, [dirty, saving]);
 
   function navigate(next: Page) {
+    closeSettings();
+    if (next === 'chat' || next === 'write') localStorage.setItem('entry', next);
     setDock(null);
     setPage(next);
     select(null);
     if (next === 'write') requestAnimationFrame(() => input.current?.focus());
-    else void refresh();
+    else if (next !== 'chat') void refresh();
   }
   function toggle() {
     reading.remember();
@@ -144,7 +180,11 @@ function App() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (event.isComposing) return;
+      if (event.isComposing || document.querySelector(':popover-open')) return;
+      if (settings) {
+        if (event.key === 'Escape') closeSettings();
+        return;
+      }
       if (event.key === 'Escape') setDock(null);
       if (!(event.ctrlKey || event.metaKey)) return;
       if (selected && event.code === 'Backslash') {
@@ -310,7 +350,7 @@ function App() {
         <PanelRight />
       </button>
     </>
-  ) : page !== 'write' ? (
+  ) : page === 'chat' ? null : page !== 'write' ? (
     <>
       <button type="button" title="刷新资料库" aria-label="刷新资料库" onClick={refresh}>
         <RefreshCw />
@@ -331,26 +371,40 @@ function App() {
     <Workspace
       folded={fold}
       toggleSidebar={toggle}
-      section={pages[page]}
-      title={selected ? title(selected) : pages[page]}
+      section={settings && selected ? title(selected) : pages[page]}
+      title={settings ? '设置' : selected ? title(selected) : pages[page]}
       back={
-        selected
-          ? () => {
-              select(null);
-              setDock(null);
-            }
-          : undefined
+        settings
+          ? closeSettings
+          : selected
+            ? () => {
+                select(null);
+                setDock(null);
+              }
+            : undefined
       }
       sidebar={
         <>
           <nav aria-label="主导航">
-            <button type="button" aria-pressed={page === 'write'} onClick={() => navigate('write')}>
+            <button
+              type="button"
+              aria-pressed={!settings && page === 'chat'}
+              onClick={() => navigate('chat')}
+            >
+              <MessagesSquare />
+              对话
+            </button>
+            <button
+              type="button"
+              aria-pressed={!settings && page === 'write'}
+              onClick={() => navigate('write')}
+            >
               <SquarePen />
               随手记
             </button>
             <button
               type="button"
-              aria-pressed={page === 'library'}
+              aria-pressed={!settings && page === 'library'}
               onClick={() => navigate('library')}
             >
               <LibraryBig />
@@ -358,7 +412,7 @@ function App() {
             </button>
             <button
               type="button"
-              aria-pressed={page === 'changes'}
+              aria-pressed={!settings && page === 'changes'}
               onClick={() => navigate('changes')}
             >
               <History />
@@ -374,6 +428,7 @@ function App() {
                 aria-current={selected === note}
                 title={note.path}
                 onClick={() => {
+                  closeSettings();
                   setPage('library');
                   setDock(null);
                   select(note);
@@ -384,7 +439,16 @@ function App() {
             ))}
           </div>
           <div className="foot">
-            <Appearance />
+            <button
+              type="button"
+              className="open-settings"
+              aria-label="设置"
+              aria-pressed={settings}
+              onClick={showSettings}
+            >
+              <Gear />
+              <span>设置</span>
+            </button>
             <button type="button" onClick={() => reveal()}>
               <HardDrive />
               本地资料库<small>v{api.version}</small>
@@ -392,7 +456,7 @@ function App() {
           </div>
         </>
       }
-      tools={tools}
+      tools={settings ? null : tools}
       notice={
         problem && (
           <div className="warning" role="alert">
@@ -403,26 +467,45 @@ function App() {
           </div>
         )
       }
-      panel={panel}
+      panel={settings ? null : panel}
     >
-      <div className="content" ref={reading.viewport} key={selected?.path ?? page}>
-        {page === 'write' ? (
-          <section className="write">
-            <Landscape />
-            <h2>今天在想些什么？</h2>
-            {composer}
-          </section>
-        ) : selected ? (
-          <Detail note={selected} changes={page === 'changes'} />
-        ) : (
-          <List
-            changes={page === 'changes'}
-            notes={notes}
-            open={select}
-            write={() => navigate('write')}
-          />
-        )}
-      </div>
+      <Chat
+        visible={!settings && page === 'chat'}
+        preferences={preferences}
+        settings={showSettings}
+      />
+      {settings && (
+        <Settings
+          appearance={appearance}
+          preferences={preferences}
+          reveal={() => reveal()}
+          back={closeSettings}
+        />
+      )}
+      {page !== 'chat' && (
+        <div
+          className={settings ? 'content behind-settings' : 'content'}
+          ref={reading.viewport}
+          key={selected?.path ?? page}
+        >
+          {page === 'write' ? (
+            <section className="write">
+              <Landscape />
+              <h2>今天在想些什么？</h2>
+              {composer}
+            </section>
+          ) : selected ? (
+            <Detail note={selected} changes={page === 'changes'} />
+          ) : (
+            <List
+              changes={page === 'changes'}
+              notes={notes}
+              open={select}
+              write={() => navigate('write')}
+            />
+          )}
+        </div>
+      )}
     </Workspace>
   );
 }

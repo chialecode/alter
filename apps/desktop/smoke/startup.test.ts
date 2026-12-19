@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright-core';
 import { expect, it } from 'vitest';
 import { productName, version } from '../package.json';
+import { checkChat } from './chat';
 
 const packaged = import.meta.env.MODE === 'packaged';
 const target = packaged ? 'Windows package' : 'local build';
@@ -72,8 +73,11 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   await page.getByText('草稿已保存').waitFor({ timeout: 3000 });
   const directory = join(profile, 'Vault', 'Notes');
   expect(await readdir(directory)).toEqual([]);
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  expect(await field.isVisible()).toBe(false);
   await page.getByLabel('外观').selectOption('dark');
   await page.getByLabel('松绿').click();
+  await page.getByText('完成', { exact: true }).click();
   await page.keyboard.press('Control+b');
   expect(await page.locator('aside').isVisible()).toBe(false);
   await page.keyboard.press('Control+b');
@@ -85,9 +89,11 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   reopened.setDefaultTimeout(4000);
   await reopened.getByText('草稿已保存').waitFor();
   expect(await reopened.getByLabel('记录内容').inputValue()).toBe(`${original}\n`);
+  await reopened.getByRole('button', { name: '设置', exact: true }).click();
   expect(await reopened.getByLabel('外观').inputValue()).toBe('dark');
   expect(await application.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe('dark');
   expect(await reopened.getByLabel('松绿').getAttribute('aria-pressed')).toBe('true');
+  await reopened.keyboard.press('Escape');
   await reopened.getByLabel('记录内容').press('Control+Enter');
   await reopened.locator('.entry').click();
   await reopened.getByRole('button', { name: '文件信息', exact: true }).click();
@@ -173,4 +179,34 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   await restored.locator('nav').getByText('最近变更').click();
   await restored.locator('.entry').click();
   expect(await restored.locator('.added').innerText()).toContain('树影落在湖面。');
+  if (process.platform === 'win32') {
+    await checkChat(application, restored, profile);
+    await application.close();
+    application = await launch();
+    const history = await application.firstWindow({ timeout: 5000 });
+    history.setDefaultTimeout(4000);
+    await history.getByText(/草稿已保存/).waitFor();
+    expect(await history.getByLabel('对话消息').inputValue()).toBe('留在新对话里');
+    await history.getByLabel('对话历史').click();
+    await history.getByLabel('搜索对话').fill('不存在的对话内容');
+    await history.getByText('没有找到匹配的对话').waitFor();
+    await history.getByLabel('清空搜索').click();
+    await history.locator('.history-item').filter({ hasText: '新问题' }).click();
+    await history.locator('.prompt').filter({ hasText: '新问题' }).waitFor();
+    await expect.poll(() => history.getByLabel('对话消息').inputValue()).toBe('这个问题还没想好');
+    await history.getByLabel('对话历史').click();
+    await history.getByLabel('搜索对话').fill('未完的回答');
+    await history.locator('.history-item').filter({ hasText: '未完的回答' }).click();
+    await history.getByText('查看来源 · 1').click();
+    await history.getByText('春季观察', { exact: false }).first().waitFor();
+    await history.getByText('已停止生成').waitFor();
+    expect(await history.locator('.reply').allTextContents()).toEqual([
+      '你好，春天。',
+      '未完的回答',
+      '',
+    ]);
+    await history.locator('nav').getByText('随手记').click();
+    await history.getByText('草稿已保存').waitFor();
+    expect(await history.getByLabel('记录内容').inputValue()).toBe('私有草稿');
+  }
 }, 30000);

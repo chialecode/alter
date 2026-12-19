@@ -11,7 +11,7 @@
 | 界面 | Tailwind CSS、shadcn/ui，跨组件状态按需用 Zustand。对话内容用 unified、remark、rehype 渲染，深度文档编辑阶段再评估 Tiptap。 |
 | 移动 | React Native 与 Expo Development Build。共享 TypeScript 核心，单独设计移动交互。按真机验证结果接入 iOS Share Extension 和 Android 分享接收。 |
 | 数据 | SQLite、Drizzle ORM 和版本化迁移。Zod 校验跨进程、导入及模型工具参数。数据库驱动按运行环境选择。 |
-| AI | DeepSeek 作为首个服务，优先评估 Vercel AI SDK。通过适配层处理厂商特有能力，长期存储采用独立的消息格式。 |
+| AI | DeepSeek 作为首个服务。现用主进程 Fetch 与 SSE 处理文本流，后续多厂商或工具调用时再评估 Vercel AI SDK。 |
 | 验证 | Vitest 覆盖核心逻辑、迁移和数据往返，Playwright 验证桌面关键操作，打包后验证本地数据库和重启恢复。 |
 
 对话交互可参考 [DeepSeek 官方指南](https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot)中的 Chat Demo，重点看流式展示、消息分支、文件输入、引用和历史导入。复用代码前核实源码及许可证。
@@ -20,7 +20,7 @@
 
 工作区由根目录的质量工具和 [桌面应用](../apps/desktop/package.json) 组成。[electron-vite](https://electron-vite.org/) 统一构建主进程、预加载脚本和渲染页面，可复用 Vite 的 React 插件。[Biome](https://biomejs.dev/) 在本地完成格式与静态检查。[Vitest](https://vitest.dev/) 运行仓库检查和桌面测试，后者通过 [Playwright 的 Electron 接口](https://playwright.dev/docs/api/class-electron) 启动项目自身的运行包。锁定版本见 [pnpm 锁文件](../pnpm-lock.yaml)。TypeScript 使用 Apache-2.0，Biome 可选 MIT 或 Apache-2.0，Playwright Core 使用 Apache-2.0，pnpm、Electron、React、Vite、electron-vite 和 Vitest 使用 MIT。
 
-[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 仅公开版本、窗口主题、草稿、保存、扫描、定位与变化通知。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
+[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 公开版本、窗口主题、草稿、记录保存与扫描、文件定位、变化通知、会话与历史查询、提问与停止、回答更新，以及 DeepSeek 密钥设置与配置状态查询。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
 
 ## Windows 打包
 
@@ -39,6 +39,18 @@
 当前 [本地存储](../apps/desktop/src/main/vault.ts) 直接使用 Electron 内置的 [node:sqlite](https://nodejs.org/api/sqlite.html)，免去额外原生驱动。应用数据目录下的 `workspace.sqlite` 保存单库草稿、待完成操作、文件登记和最近两次正文快照。默认 `Vault/Notes/` 保存 Markdown。通过同目录临时文件和硬链接发布，要求本地文件系统支持硬链接。资料库以启动、返回窗口、手动刷新、目录事件和每分钟补扫核对文件。首版逐份读取 UTF-8 文件，适合小型本地资料库。
 
 当前通过 ALTER 创建的文件头标识跟踪移动，普通外部文件按相对路径登记。比较仅覆盖最近一次观察到的正文变化。多版本历史、更复杂的元数据归属、跨端迁移和完整备份属于下文的长期设计。
+
+## 第一阶段对话
+
+[主进程服务](../apps/desktop/src/main/workspace.ts) 校验消息、会话和操作 ID。密钥设置、读取和发送按顺序受理，流式响应在队列外处理，允许随时停止。每次替换或移除密钥时终止进行中的生成。[密钥存储](../apps/desktop/src/main/credentials.ts) 使用 Electron [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 的异步接口，Windows 由 DPAPI 保护。先写入密文临时文件再替换，安全存储不可用时拒绝保存和发送。设置页只读取配置状态。
+
+[DeepSeek 适配](../apps/desktop/src/main/deepseek.ts) 使用[官方对话接口](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion)，固定 HTTPS 地址并拒绝重定向。支持 deepseek-flash 和 deepseek-v4-pro，均使用非思考模式。单个文本接口需要显式检查结束标记、错误和取消，采用内置 Fetch 与 [eventsource-parser](https://www.npmjs.com/package/eventsource-parser)（MIT），保留对重试和请求内容的直接控制。请求限时三分钟，失败由用户主动重试。[回答组件](../apps/desktop/src/renderer/Reply.tsx) 使用 [react-markdown](https://www.npmjs.com/package/react-markdown)（MIT）按元素白名单渲染 Markdown，跳过原始 HTML、远程图片和可执行操作。
+
+[联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools) 仅在 Flash 请求且用户本次开启搜索时声明 deepseek_web_search，搜索由 DeepSeek 服务端决定并执行。根据流式工具事件、最终调用状态和 URL 引用显示结果。引用限 HTTP 和 HTTPS，按 URL 去重，可手动复制。后续轮次只携带可见文本。对版本 1 的对话库增量创建可选的 turn_search 表，按轮次保存状态与引用，旧客户端仍可读写原表。历史搜索在本机 SQLite 匹配已提交的提问和回答，按会话返回最近命中片段。
+
+[会话存储](../apps/desktop/src/main/chat.ts) 独立创建版本 1 的 `conversations.sqlite`。按会话隔离草稿，事务内登记提问并清除对应草稿修订，提交成功后发起请求。一次生成一条回答，定期落盘，重启把残留的生成中状态标为停止。上下文来自本会话已完成的问答与当前提问。失败、停止的轮次和其他本机内容均排除在上下文之外。旧版笔记库可独立打开。
+
+[Windows 桌面测试](../apps/desktop/smoke/chat.ts) 在真实 Electron 进程中使用合成密钥，替换 Fetch 返回模拟流，核对输入法、请求内容、停止、重试、密钥移除与重启恢复。真实服务验收需在应用内配置可用密钥并主动发送。
 
 ## 运行边界
 

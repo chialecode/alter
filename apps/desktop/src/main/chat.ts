@@ -1,0 +1,202 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { ChatView, Question, SendOptions, Thread, Turn } from '../shared/workspace';
+import { type Message, ReplyError, reply } from './deepseek';
+
+export class Chat {
+  private readonly db: DatabaseSync;
+  private active: { turn: Turn; controller: AbortController } | undefined;
+
+  constructor(
+    profile: string,
+    private readonly notify: (turn: Turn) => void,
+  ) {
+    this.db = new DatabaseSync(join(profile, 'conversations.sqlite'));
+    try {
+      const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
+      if (version === 0) {
+        this.db.exec(`
+          BEGIN;
+          CREATE TABLE turns (
+            id TEXT PRIMARY KEY, thread TEXT NOT NULL, text TEXT NOT NULL, model TEXT NOT NULL,
+            answer TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL, created INTEGER NOT NULL
+          );
+          CREATE INDEX thread_turns ON turns(thread);
+          CREATE TABLE drafts (thread TEXT PRIMARY KEY, id TEXT NOT NULL, text TEXT NOT NULL);
+          PRAGMA user_version = 1;
+          COMMIT;
+        `);
+      } else if (version !== 1) throw new Error('Unsupported chat version');
+      // Additive extension: earlier clients can still read and append to the v1 turns table.
+      this.db.exec(
+        'CREATE TABLE IF NOT EXISTS turn_search (turn TEXT PRIMARY KEY REFERENCES turns(id), result TEXT NOT NULL)',
+      );
+      this.db.exec("UPDATE turns SET status='stopped' WHERE status='streaming'");
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  private turns(thread: string) {
+    const rows = this.db
+      .prepare(`SELECT t.*, s.result FROM turns t LEFT JOIN turn_search s ON s.turn=t.id
+      WHERE thread=? ORDER BY t.rowid`)
+      .all(thread) as unknown as (Omit<Turn, 'search'> & { result: string | null })[];
+    return rows.map(({ result, ...turn }) => ({
+      ...turn,
+      search: result ? JSON.parse(result) : null,
+    }));
+  }
+
+  history(query: string): Thread[] {
+    // Search locally, returning one excerpt per matching conversation rather than every message.
+    return this.db
+      .prepare(`
+        WITH summary AS (
+          SELECT thread, min(rowid) AS first, max(rowid) AS last, count(*) AS total,
+            max(rowid) FILTER (WHERE :query = '' OR instr(lower(text || char(10) || answer), lower(:query)) > 0) AS hit
+          FROM turns GROUP BY thread
+        )
+        SELECT s.thread AS id, substr(trim(f.text), 1, 80) AS title, l.created AS updated, s.total AS count,
+          CASE WHEN :query = '' THEN substr(h.answer, 1, 160)
+          ELSE substr(h.text || char(10) || h.answer,
+            max(1, instr(lower(h.text || char(10) || h.answer), lower(:query)) - 25), 160)
+          END AS preview
+        FROM summary s
+        JOIN turns f ON f.rowid = s.first
+        JOIN turns l ON l.rowid = s.last
+        JOIN turns h ON h.rowid = s.hit
+        ORDER BY s.last DESC
+    `)
+      .all({ query: query.trim() }) as unknown as Thread[];
+  }
+
+  updateDraft({ thread, id, text }: Question) {
+    if (text) this.db.prepare('INSERT OR REPLACE INTO drafts VALUES (?,?,?)').run(thread, id, text);
+    else this.db.prepare('DELETE FROM drafts WHERE thread=?').run(thread);
+  }
+
+  view(requested: string | null): ChatView {
+    const pending =
+      requested ??
+      this.active?.turn.thread ??
+      this.db
+        .prepare(
+          'SELECT thread FROM drafts WHERE NOT EXISTS (SELECT 1 FROM turns WHERE turns.thread=drafts.thread) LIMIT 1',
+        )
+        .get()?.thread;
+    const thread = typeof pending === 'string' ? pending : randomUUID();
+    const row = this.db.prepare('SELECT id,text FROM drafts WHERE thread=?').get(thread);
+    const draft = row
+      ? { thread, id: String(row.id), text: String(row.text) }
+      : { thread, id: randomUUID(), text: '' };
+    const turns = this.turns(thread);
+    const last = turns.at(-1);
+    if (last?.status === 'streaming' && last.id !== this.active?.turn.id) last.status = 'stopped';
+    return { turns, draft };
+  }
+
+  start(question: Question, key: string, options: SendOptions) {
+    if (this.active) throw new Error('Busy');
+    const messages: Message[] = [];
+    for (const turn of this.turns(question.thread)) {
+      if (turn.status === 'complete') {
+        messages.push(
+          { role: 'user', content: turn.text },
+          { role: 'assistant', content: turn.answer },
+        );
+      }
+    }
+    messages.push({ role: 'user', content: question.text });
+    const turn: Turn = {
+      ...question,
+      model: options.model,
+      search: options.web ? { status: 'enabled', sources: [] } : null,
+      answer: '',
+      status: 'streaming',
+      error: '',
+      created: Date.now(),
+    };
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(turn.id, turn.thread, turn.text, turn.model, '', turn.status, '', turn.created);
+      this.db
+        .prepare('DELETE FROM drafts WHERE thread=? AND id=? AND text=?')
+        .run(turn.thread, turn.id, turn.text);
+      if (turn.search)
+        this.db
+          .prepare('INSERT INTO turn_search VALUES (?,?)')
+          .run(turn.id, JSON.stringify(turn.search));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    const controller = new AbortController();
+    this.active = { turn, controller };
+    this.notify(turn);
+    void this.generate(turn, key, messages, controller.signal);
+  }
+
+  private checkpoint(turn: Turn) {
+    if (turn.search)
+      this.db
+        .prepare('UPDATE turn_search SET result=? WHERE turn=?')
+        .run(JSON.stringify(turn.search), turn.id);
+    this.db
+      .prepare('UPDATE turns SET answer=?, status=?, error=? WHERE id=?')
+      .run(turn.answer, turn.status, turn.error, turn.id);
+  }
+
+  private async generate(turn: Turn, key: string, messages: Message[], stop: AbortSignal) {
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(180000)]);
+    let lastWrite = 0;
+    try {
+      for await (const text of reply(key, messages, turn, signal)) {
+        if (stop.aborted) return;
+        turn.answer += text;
+        if (Date.now() - lastWrite >= 60) {
+          this.checkpoint(turn);
+          this.notify(turn);
+          lastWrite = Date.now();
+        }
+      }
+      if (stop.aborted) return;
+      if (!turn.answer.trim()) throw new ReplyError('没有收到回答，请重试。');
+      turn.status = 'complete';
+    } catch (error) {
+      if (stop.aborted) return;
+      turn.status = 'failed';
+      turn.error = error instanceof ReplyError ? error.message : '回答中断，请检查网络后重试。';
+    }
+    this.finish(turn);
+  }
+
+  private finish(turn: Turn) {
+    this.active = undefined;
+    try {
+      this.checkpoint(turn);
+    } catch {
+      turn.status = 'failed';
+      turn.error = '回答保存失败，请检查本机存储。';
+    }
+    this.notify(turn);
+  }
+
+  stop(id?: string) {
+    if (!this.active || (id && id !== this.active.turn.id)) return;
+    const { turn, controller } = this.active;
+    controller.abort();
+    turn.status = 'stopped';
+    this.finish(turn);
+  }
+
+  close() {
+    this.stop();
+    this.db.close();
+  }
+}

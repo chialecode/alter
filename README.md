@@ -41,7 +41,11 @@ ALTER 取意于 *alter ego*（另一个自我）和 *alter*（改变）。我希
 
 AI 对话是主要的沟通方式。我也可以直接写下一段话，保存到个人资料库。手写笔记是普通的 Markdown 文件，我可以在文件管理器里找到它，用自己喜欢的编辑器继续写。回到 ALTER 时，我能看到哪些笔记变了，具体改了哪几行。
 
-v0.0.1 桌面开发版已支持随手记、草稿恢复、Markdown 资料库和最近一次外部修改的逐行比对。按 Ctrl + Enter 保存为记录，点击左下角「本地资料库」打开笔记目录。在其他编辑器中修改文件后，回到「最近变更」查看差异。现在可以在 Windows x64 本地打包，v0.1.0 计划接入模型。
+0.1.0-dev.1 支持 DeepSeek Flash 和 DeepSeek V4 Pro。点击侧栏底部「设置」，在本机填写 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。在对话输入框左下角选择模型，按 Ctrl + Enter 或点击「发送」提交问题。发送包含本次输入和当前会话中已完成的问答。点击「对话历史」可按日期浏览，搜索提问和回答。点击「新对话」从空白上下文开始。
+
+使用 Flash 时，点击「联网搜索」允许模型在本次回答中按需检索网页。默认关闭，发送后复位。模型实际搜索时会显示状态，返回的引用可在「查看来源」中展开和复制。请求和搜索由 DeepSeek 按账户用量计费。[联网工具说明](https://api-docs.deepseek.com/zh-cn/guides/web_tools)
+
+随手记、草稿恢复、Markdown 资料库和外部修改比对均可离线使用。在「随手记」按 Ctrl + Enter 保存为记录，点击左下角「本地资料库」打开笔记目录。在其他编辑器中修改文件后，回到「最近变更」查看差异。随手记与对话各自保存草稿，只有在对话页主动发送才会请求模型。
 
 在资料库打开一篇笔记，选中原文，点击标题栏的「边读边记」和「引用选中文字」。摘录与来源文件名会追加到随手记的本机草稿。写下想法后按 Ctrl + Enter，ALTER 会新建一条 Markdown 记录，原文仍在阅读区。
 
@@ -77,9 +81,21 @@ pnpm dev
 按上面的步骤准备依赖和 Electron，关闭正在运行的开发窗口和上次的解包程序，运行 `pnpm verify:win`。首次打包时 electron-builder 需要下载并缓存 7-Zip、NSIS 及其资源。打包命令仅在本机生成未签名产物。
 
 - 直接运行 `apps/desktop/dist/win-unpacked/ALTER.exe`。复制到其他电脑时一并带上整个 `win-unpacked` 目录。
-- 需要安装时运行 `apps/desktop/dist/ALTER-Setup-<版本>-x64.exe`。安装向导默认选择当前用户，卸载配置保留用户数据。
+- 首次安装和后续更新都运行 `apps/desktop/dist/ALTER-Setup-<版本>-x64.exe`。等待回答结束、草稿保存后正常退出 ALTER，再用同一用户直接覆盖安装。安装向导默认选择当前用户，卸载配置保留用户数据。
 
-安装版和解包版共用当前 Windows 用户的 `%APPDATA%\ALTER`。开发服务器使用 `%APPDATA%\ALTER Development`。各自的 Markdown 文件在 `Vault\Notes`，草稿与变更快照在 `workspace.sqlite`。自动化测试使用独立的临时目录。
+在 PowerShell 中可用以下命令静默安装刚验证的版本。完成后从开始菜单打开 ALTER，核对侧栏版本号。
+
+```powershell
+$version = (Get-Content -Raw -Encoding utf8 apps/desktop/package.json | ConvertFrom-Json).version
+$setup = Resolve-Path "apps/desktop/dist/ALTER-Setup-$version-x64.exe"
+if (Get-Process -Name ALTER -ErrorAction SilentlyContinue) { throw '请先退出 ALTER' }
+$installer = Start-Process -FilePath $setup.Path -ArgumentList '/S','/currentuser' -WindowStyle Hidden -Wait -PassThru
+if ($installer.ExitCode -ne 0) { throw "ALTER 安装失败，退出码 $($installer.ExitCode)" }
+```
+
+安装版和解包版共用当前 Windows 用户的 `%APPDATA%\ALTER`。开发服务器使用 `%APPDATA%\ALTER Development`。各自的 Markdown 文件在 `Vault\Notes`，随手记草稿与变更快照在 `workspace.sqlite`，对话与对话草稿在 `conversations.sqlite`。数据库以明文保存。密钥经系统加密后保存在本机 `deepseek.key`。换机时在新设备重新配置密钥。自动化测试使用临时目录、合成密钥和模拟响应。
+
+当前用户默认安装位置为 `%LOCALAPPDATA%\Programs\ALTER`。需要独立的用户数据目录时，复制一份快捷方式，在「目标」的程序路径后追加空格和 `--user-data-dir="<本机专用目录的绝对路径>"`。使用这份快捷方式启动即可持续使用指定目录。新目录从空白状态开始，原快捷方式仍打开默认目录。
 
 ### 离线与换机
 

@@ -1,12 +1,26 @@
 import { watch } from 'node:fs';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { z } from 'zod';
+import { models } from '../shared/workspace';
+import { Chat } from './chat';
+import { configured, readKey, saveKey } from './credentials';
 import { Vault } from './vault';
 
 const draft = z.object({ id: z.uuid(), text: z.string() });
+const question = draft.extend({ thread: z.uuid(), text: z.string().max(100000) });
 
 export function registerWorkspace() {
   const vault = new Vault(app.getPath('userData'));
+  let chat: Chat | undefined;
+  let closed = false;
+  function conversations() {
+    chat ??= new Chat(app.getPath('userData'), (turn) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.webContents.isDestroyed()) window.webContents.send('chat:turn', turn);
+      }
+    });
+    return chat;
+  }
   // Reads and publication share one queue so a late scan cannot undo a save.
   let tail = Promise.resolve();
   function handle<T>(name: string, run: (value: unknown) => T | Promise<T>) {
@@ -27,6 +41,39 @@ export function registerWorkspace() {
       });
     });
   }
+  handle('chat:view', (value) => conversations().view(z.uuid().nullable().parse(value)));
+  handle('chat:history', (value) => conversations().history(z.string().max(200).parse(value)));
+  handle('chat:configured', configured);
+  handle('chat:draft', (value) => conversations().updateDraft(question.parse(value)));
+  handle('chat:key', async (value) => {
+    const key = z
+      .string()
+      .trim()
+      .min(1)
+      .max(512)
+      .regex(/^[!-~]+$/)
+      .nullable()
+      .parse(value);
+    chat?.stop();
+    await saveKey(key);
+  });
+  handle('chat:ask', async (value) => {
+    const { question: prompt, options } = z
+      .object({
+        question,
+        options: z.object({
+          model: z.enum(Object.keys(models) as (keyof typeof models)[]),
+          web: z.boolean(),
+        }),
+      })
+      .parse(value);
+    if (options.web && options.model !== 'deepseek-flash') throw new Error('Unsupported tool');
+    if (!prompt.text.trim()) throw new Error('Empty question');
+    const key = await readKey();
+    if (closed) throw new Error('Workspace closed');
+    conversations().start(prompt, key, options);
+  });
+  handle('chat:stop', (value) => chat?.stop(z.uuid().parse(value)));
   handle('draft:read', () => vault.loadDraft());
   handle('draft:write', (value) => vault.updateDraft(draft.parse(value)));
   handle('notes:save', (value) => {
@@ -60,7 +107,9 @@ export function registerWorkspace() {
   }
   const periodic = setInterval(refresh, 60000);
   app.once('will-quit', () => {
+    closed = true;
     clearInterval(periodic);
+    chat?.close();
     clearTimeout(timer);
     vault.close();
   });
