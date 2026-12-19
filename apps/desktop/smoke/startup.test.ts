@@ -27,9 +27,21 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
   expect(await page.getByText(`v${version}`, { exact: true }).isVisible()).toBe(true);
   expect(await page.evaluate(() => 'require' in window)).toBe(false);
   expect(await application.evaluate(({ app }) => app.getPath('userData'))).toBe(profile);
+  expect(
+    await page
+      .locator('header')
+      .evaluate((el) => getComputedStyle(el).getPropertyValue('app-region')),
+  ).toBe('drag');
+  expect(
+    await page
+      .getByLabel('收起侧栏')
+      .evaluate((el) => getComputedStyle(el).getPropertyValue('app-region')),
+  ).toBe('no-drag');
 
   const field = page.getByLabel('记录内容');
-  await field.fill('冬天的湖面\n树影落在水面。');
+  const paragraph = '风从湖的另一边吹来，芦苇顺着水流的方向，一丛一丛地弯下了腰。\n';
+  const original = `冬天的湖面\n树影落在水面。\n${paragraph.repeat(40)}湖岸逐渐安静下来。\n${paragraph.repeat(40)}`;
+  await field.fill(original);
   await page.getByText('草稿已保存').waitFor({ timeout: 3000 });
   await field.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   await field.press('Enter');
@@ -47,8 +59,9 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
   const reopened = await application.firstWindow({ timeout: 5000 });
   reopened.setDefaultTimeout(4000);
   await reopened.getByText('草稿已保存').waitFor();
-  expect(await reopened.getByLabel('记录内容').inputValue()).toBe('冬天的湖面\n树影落在水面。\n');
+  expect(await reopened.getByLabel('记录内容').inputValue()).toBe(`${original}\n`);
   expect(await reopened.getByLabel('外观').inputValue()).toBe('dark');
+  expect(await application.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe('dark');
   expect(await reopened.getByLabel('松绿').getAttribute('aria-pressed')).toBe('true');
   await reopened.getByLabel('记录内容').press('Control+Enter');
   await reopened.locator('.entry').click();
@@ -58,6 +71,45 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
   if (!name) throw new Error('Missing published note');
   const path = join(directory, name);
   const text = await readFile(path, 'utf8');
+  await reopened.keyboard.press('Escape');
+  const article = reopened.locator('article');
+  const sentence = '湖岸逐渐安静下来。';
+  await article.evaluate((el, sentence) => {
+    if (!el.firstChild) throw new Error('Missing note text');
+    const start = el.textContent.indexOf(sentence);
+    const range = document.createRange();
+    range.setStart(el.firstChild, start);
+    range.setEnd(el.firstChild, start + sentence.length);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    el.closest('.content')?.scrollBy(0, range.getBoundingClientRect().top - 240);
+  }, sentence);
+  await reopened.getByLabel('边读边记').click();
+  await reopened.getByText('引用选中文字').waitFor();
+  const top = await reopened.evaluate(
+    () => window.getSelection()?.getRangeAt(0).getBoundingClientRect().top,
+  );
+  expect(top).toBeGreaterThan(238);
+  expect(top).toBeLessThan(242);
+  await reopened.getByText('引用选中文字').click();
+  const draft = reopened.getByLabel('记录内容');
+  const quote = `> ${sentence}\n来源：${name}\n\n`;
+  expect(await draft.inputValue()).toBe(quote);
+  await reopened.keyboard.press('Control+\\');
+  await reopened.getByText('定位文件').waitFor();
+  await reopened.getByLabel('边读边记').click();
+  expect(await draft.inputValue()).toBe(quote);
+  await draft.fill(`${quote}风停了。`);
+  await draft.press('Control+Enter');
+  await reopened.getByText('记录已保存').waitFor();
+  expect(await article.textContent()).toContain(sentence);
+  expect(await readFile(path, 'utf8')).toBe(text);
+  const published = (await readdir(directory)).filter((file) => file !== name);
+  expect(published).toHaveLength(1);
+  if (!published[0]) throw new Error('Missing excerpt');
+  expect(await readFile(join(directory, published[0]), 'utf8')).toContain(`${quote}风停了。`);
+  await reopened.keyboard.press('Escape');
   await writeFile(path, text.replace('水面', '湖面'));
   await reopened.getByText('查看修改').click();
   expect(await reopened.locator('.removed').innerText()).toContain('水面');
@@ -68,6 +120,15 @@ it('opens the local build in an isolated Electron profile', async ({ onTestFinis
   await reopened.locator('nav').getByText('最近变更').click();
   await reopened.locator('.entry').click();
   await reopened.locator('.added').waitFor();
+  if (process.platform === 'win32') {
+    const clear = await reopened.locator('.window-tools').evaluate((el) => {
+      const overlay = (
+        navigator as Navigator & { windowControlsOverlay: { getTitlebarAreaRect(): DOMRect } }
+      ).windowControlsOverlay;
+      return el.getBoundingClientRect().right <= overlay.getTitlebarAreaRect().right;
+    });
+    expect(clear).toBe(true);
+  }
   expect(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
     true,
   );

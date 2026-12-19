@@ -1,10 +1,23 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
 import { registerWorkspace } from './workspace';
 
 if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', join(app.getPath('appData'), 'ALTER Development'));
 }
+
+function overlay() {
+  return {
+    height: 44,
+    color: '#00000000',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#f1eee6' : '#292922',
+  };
+}
+
+ipcMain.on('window:theme', (event, theme: unknown) => {
+  if (event.senderFrame !== event.sender.mainFrame) return;
+  if (theme === 'light' || theme === 'dark' || theme === 'system') nativeTheme.themeSource = theme;
+});
 
 async function openWindow() {
   const window = new BrowserWindow({
@@ -14,6 +27,8 @@ async function openWindow() {
     minHeight: 360,
     show: false,
     autoHideMenuBar: true,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    titleBarOverlay: process.platform === 'darwin' ? true : overlay(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -22,6 +37,11 @@ async function openWindow() {
     },
   });
 
+  if (process.platform !== 'darwin') {
+    const syncColors = () => window.setTitleBarOverlay(overlay());
+    nativeTheme.on('updated', syncColors);
+    window.once('closed', () => nativeTheme.off('updated', syncColors));
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-prevent-unload', (event) => {

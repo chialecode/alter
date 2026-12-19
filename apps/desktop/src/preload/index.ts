@@ -3,6 +3,7 @@ import { version } from '../../package.json';
 
 contextBridge.exposeInMainWorld('alter', {
   version,
+  setTheme: (theme) => ipcRenderer.send('window:theme', theme),
   loadDraft: () => ipcRenderer.invoke('draft:read'),
   updateDraft: (draft) => ipcRenderer.invoke('draft:write', draft),
   save: (draft) => ipcRenderer.invoke('notes:save', draft),

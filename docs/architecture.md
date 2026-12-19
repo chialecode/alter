@@ -20,9 +20,11 @@
 
 工作区由根目录的质量工具和 [桌面应用](../apps/desktop/package.json) 组成。[electron-vite](https://electron-vite.org/) 统一构建主进程、预加载脚本和渲染页面，可复用 Vite 的 React 插件。[Biome](https://biomejs.dev/) 在本地完成格式与静态检查。[Vitest](https://vitest.dev/) 运行仓库检查和桌面测试，后者通过 [Playwright 的 Electron 接口](https://playwright.dev/docs/api/class-electron) 启动项目自身的运行包。锁定版本见 [pnpm 锁文件](../pnpm-lock.yaml)。TypeScript 使用 Apache-2.0，Biome 可选 MIT 或 Apache-2.0，Playwright Core 使用 Apache-2.0，pnpm、Electron、React、Vite、electron-vite 和 Vitest 使用 MIT。
 
-[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 仅公开版本、草稿、保存、扫描、定位与变化通知。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
+[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 仅公开版本、窗口主题、草稿、保存、扫描、定位与变化通知。[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，检查界面、真实文件和重启恢复。
 
 ## 桌面开发版的实现范围
+
+[工作区](../apps/desktop/src/renderer/Workspace.tsx) 统一布局标题栏、导航、主内容与可选面板。Electron 保留系统窗口按钮，页面根据系统预留区排列操作。阅读时的摘录使用 Markdown 引用和来源文件名，复用随手记的草稿与保存流程。文件名只记录摘录当时的位置。后续书籍引用需要资料 ID、版本和格式对应的定位信息，重排版后仍可核对原段。
 
 [桌面设计](design/DESIGN.md) 定义可折叠工作区、统一输入区和外观。沿用现有 CSS 变量与原生控件，通过 [Lucide](https://lucide.dev/)（ISC）提供可缩放图标，用 [jsdiff](https://www.npmjs.com/package/diff)（BSD-3-Clause）做行差异。主进程用 [Zod](https://zod.dev/)（MIT）校验输入并[串行处理资料库请求](../apps/desktop/src/main/workspace.ts)。
 

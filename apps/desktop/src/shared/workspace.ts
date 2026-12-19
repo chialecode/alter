@@ -14,6 +14,7 @@ export interface Note extends Draft {
 
 export interface Workspace {
   version: string;
+  setTheme(theme: string): void;
   loadDraft(): Promise<Draft>;
   updateDraft(draft: Draft): Promise<void>;
   save(draft: Draft): Promise<void>;

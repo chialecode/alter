@@ -1,17 +1,6 @@
 import { diffLines } from 'diff';
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  FileText,
-  FolderOpen,
-  GitCompareArrows,
-  History,
-  PanelRight,
-  RefreshCw,
-  SquarePen,
-  X,
-} from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, FileText, FolderOpen, GitCompareArrows, History } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Note } from '../shared/workspace';
 
 export function title(note: Note) {
@@ -36,9 +25,8 @@ interface ListProps {
   notes: Note[];
   open: (note: Note) => void;
   write: () => void;
-  refresh: () => void;
 }
-export function List({ changes, notes, open, write, refresh }: ListProps) {
+export function List({ changes, notes, open, write }: ListProps) {
   const rows = changes
     ? notes
         .filter((n) => n.changed !== null || n.status !== 'available')
@@ -48,19 +36,6 @@ export function List({ changes, notes, open, write, refresh }: ListProps) {
     <section className="document">
       <div className="row heading">
         <h2>{changes ? '最近变更' : '资料库'}</h2>
-        <button
-          type="button"
-          className="icon"
-          title="刷新资料库"
-          aria-label="刷新资料库"
-          onClick={refresh}
-        >
-          <RefreshCw />
-        </button>
-        <button type="button" className="quiet" onClick={write}>
-          <SquarePen />
-          随手记
-        </button>
       </div>
       {rows.length === 0 && (
         <div className="empty">
@@ -92,25 +67,77 @@ export function List({ changes, notes, open, write, refresh }: ListProps) {
   );
 }
 
-interface DetailProps {
-  note: Note;
-  changes: boolean;
-  back: () => void;
-  reveal: () => void;
+export function FileInfo({ note, reveal }: { note: Note; reveal: () => void }) {
+  return (
+    <>
+      <dl>
+        <dt>位置</dt>
+        <dd>Notes / {note.path}</dd>
+        <dt>修改时间</dt>
+        <dd>{date.format(note.updated)}</dd>
+        {note.changed !== null && (
+          <>
+            <dt>发现修改</dt>
+            <dd>{date.format(note.changed)}</dd>
+          </>
+        )}
+        <dt>字符数</dt>
+        <dd>{Array.from(note.text).length}</dd>
+      </dl>
+      {note.status === 'available' && (
+        <button type="button" className="quiet" onClick={reveal}>
+          <FolderOpen />
+          定位文件
+        </button>
+      )}
+    </>
+  );
 }
-export function Detail({ note, changes, back, reveal }: DetailProps) {
-  const [info, setInfo] = useState(false);
-  useEffect(() => {
-    function toggle(event: KeyboardEvent) {
-      if (event.isComposing) return;
-      if ((event.ctrlKey || event.metaKey) && event.code === 'Backslash') {
-        event.preventDefault();
-        setInfo((value) => !value);
-      } else if (event.key === 'Escape') setInfo(false);
+
+// A fixed scrollTop points at different text after a side panel changes the line width.
+export function useReadingPosition() {
+  const viewport = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ range: Range; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const point = anchor.current;
+    anchor.current = null;
+    const view = viewport.current;
+    if (!point || !view?.contains(point.range.startContainer)) return;
+    const bounds = view.getBoundingClientRect();
+    const line = point.range.getBoundingClientRect();
+    const target = Math.min(point.top, bounds.bottom - line.height - 12);
+    view.scrollTop += line.top - target;
+  });
+
+  function remember() {
+    const view = viewport.current;
+    const article = view?.querySelector('article');
+    if (!view || !article) return;
+    const bounds = view.getBoundingClientRect();
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && article.contains(selection.anchorNode)) {
+      const range = selection.getRangeAt(0).cloneRange();
+      range.collapse(true);
+      const top = range.getBoundingClientRect().top;
+      if (top >= bounds.top && top < bounds.bottom) {
+        anchor.current = { range, top };
+        return;
+      }
     }
-    window.addEventListener('keydown', toggle);
-    return () => window.removeEventListener('keydown', toggle);
-  }, []);
+    if (!view.scrollTop) return;
+    const caret = document.caretPositionFromPoint(
+      article.getBoundingClientRect().left + 2,
+      bounds.top + 20,
+    );
+    if (!caret || !article.contains(caret.offsetNode)) return;
+    const range = document.createRange();
+    range.setStart(caret.offsetNode, caret.offset);
+    anchor.current = { range, top: range.getBoundingClientRect().top };
+  }
+  return { viewport, remember };
+}
+
+export function Detail({ note, changes }: { note: Note; changes: boolean }) {
   const [compare, setCompare] = useState(changes);
   const showDiff = compare && note.previous !== null;
   const lines = useMemo(() => {
@@ -122,86 +149,34 @@ export function Detail({ note, changes, back, reveal }: DetailProps) {
     });
   }, [note, showDiff]);
   return (
-    <>
-      <section className="document">
-        <div className="row">
-          <button className="quiet" type="button" onClick={back}>
-            <ArrowLeft />
-            {changes ? '最近变更' : '资料库'}
+    <section className="document">
+      <div className="path">Notes / {note.path}</div>
+      <div className="row meta">
+        <small>
+          {state(note)}　·　{date.format(note.changed ?? note.updated)}
+        </small>
+        {note.previous !== null && (
+          <button type="button" className="quiet" onClick={() => setCompare(!compare)}>
+            <GitCompareArrows />
+            {showDiff ? '查看原文' : '查看修改'}
           </button>
-          <button
-            type="button"
-            className="quiet push"
-            aria-pressed={info}
-            onClick={() => setInfo(!info)}
-          >
-            <PanelRight />
-            文件信息
-          </button>
-        </div>
-        <div className="path">Notes / {note.path}</div>
-        <div className="row meta">
-          <small>
-            {state(note)}　·　{date.format(note.changed ?? note.updated)}
-          </small>
-          {note.previous !== null && (
-            <button type="button" className="quiet" onClick={() => setCompare(!compare)}>
-              <GitCompareArrows />
-              {showDiff ? '查看原文' : '查看修改'}
-            </button>
-          )}
-        </div>
-        {showDiff ? (
-          <div className="diff">
-            {lines.map((part) => (
-              <div
-                key={part.offset}
-                className={part.added ? 'added' : part.removed ? 'removed' : 'same'}
-              >
-                <span>{part.added ? '+' : part.removed ? '−' : ' '}</span>
-                {part.value}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <article>{note.text}</article>
         )}
-      </section>
-      {info && (
-        <section className="inspector" aria-label="文件信息">
-          <div className="row">
-            <h3>文件信息</h3>
-            <button
-              type="button"
-              className="icon"
-              aria-label="关闭文件信息"
-              onClick={() => setInfo(false)}
+      </div>
+      {showDiff ? (
+        <div className="diff">
+          {lines.map((part) => (
+            <div
+              key={part.offset}
+              className={part.added ? 'added' : part.removed ? 'removed' : 'same'}
             >
-              <X />
-            </button>
-          </div>
-          <dl>
-            <dt>位置</dt>
-            <dd>Notes / {note.path}</dd>
-            <dt>修改时间</dt>
-            <dd>{date.format(note.updated)}</dd>
-            {note.changed !== null && (
-              <>
-                <dt>发现修改</dt>
-                <dd>{date.format(note.changed)}</dd>
-              </>
-            )}
-            <dt>字符数</dt>
-            <dd>{Array.from(note.text).length}</dd>
-          </dl>
-          {note.status === 'available' && (
-            <button type="button" className="quiet" onClick={reveal}>
-              <FolderOpen />
-              定位文件
-            </button>
-          )}
-        </section>
+              <span>{part.added ? '+' : part.removed ? '−' : ' '}</span>
+              {part.value}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <article>{note.text}</article>
       )}
-    </>
+    </section>
   );
 }

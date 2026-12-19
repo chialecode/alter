@@ -5,7 +5,9 @@ import {
   LibraryBig,
   Monitor,
   Moon,
-  PanelLeft,
+  PanelRight,
+  Quote,
+  RefreshCw,
   SquarePen,
   Sun,
 } from 'lucide-react';
@@ -13,7 +15,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Draft, Note } from '../shared/workspace';
 import { Landscape } from './Landscape';
-import { Detail, List, title } from './Notebook';
+import { Detail, FileInfo, List, title, useReadingPosition } from './Notebook';
+import { Workspace } from './Workspace';
 import './style.css';
 
 const pages = { write: '随手记', library: '资料库', changes: '最近变更' };
@@ -26,6 +29,7 @@ function Appearance() {
   const [theme, setTheme] = useState(localStorage.getItem('theme') ?? 'system');
   const [accent, setAccent] = useState(localStorage.getItem('accent') ?? 'clay');
   useEffect(() => {
+    api.setTheme?.(theme);
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.accent = accent;
     localStorage.setItem('theme', theme);
@@ -64,6 +68,14 @@ function Appearance() {
 }
 
 function App() {
+  const [dock, changeDock] = useState<'info' | 'note' | null>(null);
+  const reading = useReadingPosition();
+  function setDock(next: typeof dock) {
+    if (next === dock) return;
+    reading.remember();
+    changeDock(next);
+  }
+  const [saved, setSaved] = useState(false);
   const [page, setPage] = useState<Page>('write');
   const [fold, setFold] = useState(localStorage.getItem('fold') === 'yes');
   const [notes, setNotes] = useState<Note[]>([]);
@@ -119,18 +131,26 @@ function App() {
   }, [dirty, saving]);
 
   function navigate(next: Page) {
+    setDock(null);
     setPage(next);
     select(null);
     if (next === 'write') requestAnimationFrame(() => input.current?.focus());
     else void refresh();
   }
   function toggle() {
+    reading.remember();
     setFold(!fold);
     localStorage.setItem('fold', fold ? 'no' : 'yes');
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+      if (event.isComposing) return;
+      if (event.key === 'Escape') setDock(null);
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (selected && event.code === 'Backslash') {
+        event.preventDefault();
+        setDock(dock === 'info' ? null : 'info');
+      }
       if (event.key.toLowerCase() === 'b') {
         event.preventDefault();
         toggle();
@@ -145,6 +165,7 @@ function App() {
   });
 
   async function persist(next: Draft) {
+    setSaved(false);
     latest.current = next;
     setDraft(next);
     setDirty(true);
@@ -168,8 +189,8 @@ function App() {
         latest.current = blank;
         setDraft(blank);
         setDirty(false);
-        setPage('library');
-        select(null);
+        if (selected) setSaved(true);
+        else setPage('library');
       }
       await refresh();
     } catch {
@@ -187,163 +208,261 @@ function App() {
       setProblem('无法定位文件，请刷新资料库。');
     }
   }
+  const composer = (
+    <div className="compose">
+      <textarea
+        ref={input}
+        rows={3}
+        disabled={!draft}
+        value={draft?.text ?? ''}
+        aria-label="记录内容"
+        placeholder="写下一句话，或一段还没想完的事…"
+        onChange={(event) => void persist({ id: crypto.randomUUID(), text: event.target.value })}
+        onKeyDown={(event) => {
+          if (
+            event.key === 'Enter' &&
+            (event.ctrlKey || event.metaKey) &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
+            event.preventDefault();
+            void save();
+          }
+        }}
+      />
+      <div className="row actions">
+        {draftError ? (
+          <button
+            type="button"
+            className="retry"
+            onClick={() => (draft ? (dirty ? persist(draft) : save()) : load())}
+          >
+            {draftError} · 重试
+          </button>
+        ) : (
+          <small aria-live="polite">
+            {dirty ? '正在保存…' : draft?.text ? '草稿已保存' : saved ? '记录已保存' : '仅存本机'}
+          </small>
+        )}
+        <button
+          type="button"
+          className="primary push"
+          title="Ctrl / ⌘ + Enter"
+          disabled={!draft?.text.trim() || saving}
+          onClick={save}
+        >
+          {saving ? '保存中…' : '保存为记录'}
+          <ArrowUp />
+        </button>
+      </div>
+    </div>
+  );
+  const panel =
+    selected && dock
+      ? {
+          title: dock === 'info' ? '文件信息' : '随手记',
+          close: () => setDock(null),
+          content:
+            dock === 'info' ? (
+              <FileInfo note={selected} reveal={() => reveal(selected.id)} />
+            ) : (
+              <>
+                <Excerpt
+                  note={selected}
+                  append={(excerpt) => {
+                    if (!latest.current) return;
+                    const text = latest.current.text;
+                    void persist({
+                      id: crypto.randomUUID(),
+                      text: text ? `${text}\n\n${excerpt}` : excerpt,
+                    });
+                    input.current?.focus();
+                  }}
+                />
+                {composer}
+              </>
+            ),
+        }
+      : null;
+  const tools = selected ? (
+    <>
+      <button
+        type="button"
+        aria-label="边读边记"
+        title="边读边记"
+        onMouseDown={(event) => event.preventDefault()}
+        aria-pressed={dock === 'note'}
+        onClick={() => {
+          setDock(dock === 'note' ? null : 'note');
+          setSaved(false);
+        }}
+      >
+        <SquarePen />
+        <span>边读边记</span>
+      </button>
+      <button
+        type="button"
+        aria-label="文件信息"
+        title="文件信息"
+        aria-pressed={dock === 'info'}
+        onClick={() => setDock(dock === 'info' ? null : 'info')}
+      >
+        <PanelRight />
+      </button>
+    </>
+  ) : page !== 'write' ? (
+    <>
+      <button type="button" title="刷新资料库" aria-label="刷新资料库" onClick={refresh}>
+        <RefreshCw />
+      </button>
+      <button type="button" title="随手记" aria-label="随手记" onClick={() => navigate('write')}>
+        <SquarePen />
+        <span>随手记</span>
+      </button>
+    </>
+  ) : fold ? (
+    <button type="button" className="library-shortcut" onClick={() => navigate('library')}>
+      <LibraryBig />
+      资料库
+    </button>
+  ) : null;
+
   return (
-    <div className={fold ? 'shell folded' : 'shell'}>
-      <aside>
-        <h1>
-          <span className="mark" />
-          ALTER
-        </h1>
-        <nav aria-label="主导航">
-          <button type="button" aria-pressed={page === 'write'} onClick={() => navigate('write')}>
-            <SquarePen />
-            随手记
-          </button>
-          <button
-            type="button"
-            aria-pressed={page === 'library'}
-            onClick={() => navigate('library')}
-          >
-            <LibraryBig />
-            资料库
-          </button>
-          <button
-            type="button"
-            aria-pressed={page === 'changes'}
-            onClick={() => navigate('changes')}
-          >
-            <History />
-            最近变更{changes && <span className="pip" />}
-          </button>
-        </nav>
-        <div className="recent">
-          {notes.length > 0 && <h3>近期记录</h3>}
-          {notes.slice(0, 6).map((note) => (
-            <button
-              key={note.id + note.path}
-              type="button"
-              aria-current={selected === note}
-              title={note.path}
-              onClick={() => {
-                setPage('library');
-                select(note);
-              }}
-            >
-              {title(note)}
+    <Workspace
+      folded={fold}
+      toggleSidebar={toggle}
+      section={pages[page]}
+      title={selected ? title(selected) : pages[page]}
+      back={
+        selected
+          ? () => {
+              select(null);
+              setDock(null);
+            }
+          : undefined
+      }
+      sidebar={
+        <>
+          <nav aria-label="主导航">
+            <button type="button" aria-pressed={page === 'write'} onClick={() => navigate('write')}>
+              <SquarePen />
+              随手记
             </button>
-          ))}
-        </div>
-        <div className="foot">
-          <Appearance />
-          <button type="button" onClick={() => reveal()}>
-            <HardDrive />
-            本地资料库<small>v{api.version}</small>
-          </button>
-        </div>
-      </aside>
-      <main>
-        <header className="row">
-          <button
-            type="button"
-            className="icon"
-            aria-label={fold ? '展开侧栏' : '收起侧栏'}
-            onClick={toggle}
-          >
-            <PanelLeft />
-          </button>
-          <span>{pages[page]}</span>
-          {fold && (
             <button
               type="button"
-              className="quiet push"
-              onClick={() => navigate(page === 'write' ? 'library' : 'write')}
+              aria-pressed={page === 'library'}
+              onClick={() => navigate('library')}
             >
-              {page === 'write' ? '资料库' : '随手记'}
+              <LibraryBig />
+              资料库
             </button>
-          )}
-        </header>
-        {problem && (
+            <button
+              type="button"
+              aria-pressed={page === 'changes'}
+              onClick={() => navigate('changes')}
+            >
+              <History />
+              最近变更{changes && <span className="pip" />}
+            </button>
+          </nav>
+          <div className="recent">
+            {notes.length > 0 && <h3>近期记录</h3>}
+            {notes.slice(0, 6).map((note) => (
+              <button
+                key={note.id + note.path}
+                type="button"
+                aria-current={selected === note}
+                title={note.path}
+                onClick={() => {
+                  setPage('library');
+                  setDock(null);
+                  select(note);
+                }}
+              >
+                {title(note)}
+              </button>
+            ))}
+          </div>
+          <div className="foot">
+            <Appearance />
+            <button type="button" onClick={() => reveal()}>
+              <HardDrive />
+              本地资料库<small>v{api.version}</small>
+            </button>
+          </div>
+        </>
+      }
+      tools={tools}
+      notice={
+        problem && (
           <div className="warning" role="alert">
             {problem}
             <button type="button" onClick={refresh}>
               刷新
             </button>
           </div>
+        )
+      }
+      panel={panel}
+    >
+      <div className="content" ref={reading.viewport} key={selected?.path ?? page}>
+        {page === 'write' ? (
+          <section className="write">
+            <Landscape />
+            <h2>今天在想些什么？</h2>
+            {composer}
+          </section>
+        ) : selected ? (
+          <Detail note={selected} changes={page === 'changes'} />
+        ) : (
+          <List
+            changes={page === 'changes'}
+            notes={notes}
+            open={select}
+            write={() => navigate('write')}
+          />
         )}
-        <div className="content" key={selected?.path ?? page}>
-          {page === 'write' ? (
-            <section className="write">
-              <Landscape />
-              <h2>今天在想些什么？</h2>
-              <div className="compose">
-                <textarea
-                  ref={input}
-                  rows={3}
-                  disabled={!draft}
-                  value={draft?.text ?? ''}
-                  aria-label="记录内容"
-                  placeholder="写下一句话，或一段还没想完的事…"
-                  onChange={(event) =>
-                    void persist({ id: crypto.randomUUID(), text: event.target.value })
-                  }
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === 'Enter' &&
-                      (event.ctrlKey || event.metaKey) &&
-                      !event.nativeEvent.isComposing &&
-                      event.keyCode !== 229
-                    ) {
-                      event.preventDefault();
-                      void save();
-                    }
-                  }}
-                />
-                <div className="row actions">
-                  {draftError ? (
-                    <button
-                      type="button"
-                      className="retry"
-                      onClick={() => (draft ? (dirty ? persist(draft) : save()) : load())}
-                    >
-                      {draftError} · 重试
-                    </button>
-                  ) : (
-                    <small aria-live="polite">
-                      {dirty ? '正在保存…' : draft?.text ? '草稿已保存' : '仅存本机'}
-                    </small>
-                  )}
-                  <button
-                    type="button"
-                    className="primary push"
-                    title="Ctrl / ⌘ + Enter"
-                    disabled={!draft?.text.trim() || saving}
-                    onClick={save}
-                  >
-                    {saving ? '保存中…' : '保存为记录'}
-                    <ArrowUp />
-                  </button>
-                </div>
-              </div>
-            </section>
-          ) : selected ? (
-            <Detail
-              note={selected}
-              changes={page === 'changes'}
-              back={() => select(null)}
-              reveal={() => reveal(selected.id)}
-            />
-          ) : (
-            <List
-              changes={page === 'changes'}
-              notes={notes}
-              open={select}
-              refresh={refresh}
-              write={() => navigate('write')}
-            />
-          )}
-        </div>
-      </main>
-    </div>
+      </div>
+    </Workspace>
+  );
+}
+
+function Excerpt({ note, append }: { note: Note; append: (text: string) => void }) {
+  const [excerpt, setExcerpt] = useState('');
+  useEffect(() => {
+    function read() {
+      const selection = window.getSelection();
+      const article = document.querySelector('article');
+      if (
+        selection &&
+        article?.contains(selection.anchorNode) &&
+        article.contains(selection.focusNode)
+      ) {
+        setExcerpt(selection.toString().trim());
+      } else setExcerpt('');
+    }
+    read();
+    document.addEventListener('selectionchange', read);
+    return () => document.removeEventListener('selectionchange', read);
+  }, []);
+  return (
+    <button
+      type="button"
+      className="quiet excerpt"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => {
+        const quote = excerpt
+          ? `${excerpt
+              .split('\n')
+              .map((line) => `> ${line}`)
+              .join('\n')}\n`
+          : '';
+        append(`${quote}来源：${note.path}\n\n`);
+      }}
+    >
+      <Quote />
+      {excerpt ? '引用选中文字' : '插入来源文件名'}
+    </button>
   );
 }
 
