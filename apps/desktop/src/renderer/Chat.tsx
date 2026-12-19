@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ChatView, type Model, models, type Question, type Turn } from '../shared/workspace';
-import { History } from './History';
+import { History, RenameChat } from './History';
 import { Landscape } from './Landscape';
 import { CopyButton, Reply } from './Reply';
 import { ModelPicker, type Preferences } from './Settings';
@@ -40,17 +40,18 @@ export function Chat({
   const { model, configured } = preferences;
   const [web, setWeb] = useState(false);
   const [history, setHistory] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; title: string }>();
   useEffect(() => {
     if (!visible || model !== 'deepseek-flash') setWeb(false);
   }, [visible, model]);
   useEffect(() => {
-    if (!history || !visible) return;
+    if (!history || !visible || renaming) return;
     function closeHistory(event: KeyboardEvent) {
       if (event.key === 'Escape' && !event.isComposing) setHistory(false);
     }
     window.addEventListener('keydown', closeHistory);
     return () => window.removeEventListener('keydown', closeHistory);
-  }, [history, visible]);
+  }, [history, visible, renaming]);
   const [view, setView] = useState<ChatView>();
   const [loading, setLoading] = useState(false);
 
@@ -69,7 +70,11 @@ export function Chat({
   const turns = view?.turns ?? [];
   const editIndex = turns.findIndex((turn) => turn.id === source);
   const last = turns.at(-1);
-  const title = turns.find((turn) => turn.thread === view?.draft.thread)?.text ?? last?.text;
+  const title =
+    view?.title ??
+    (turns.find((turn) => turn.thread === view?.draft.thread)?.text ?? last?.text)
+      ?.trim()
+      .slice(0, 80);
   const answering = last?.status === 'streaming';
   const busy = sending || answering || loading;
 
@@ -230,7 +235,18 @@ export function Chat({
               原对话
             </button>
           )}
-          {title && <span className="chat-name">{title}</span>}
+          {view && title && (
+            <button
+              type="button"
+              className="chat-name"
+              aria-label="编辑对话标题"
+              disabled={loading}
+              onClick={() => setRenaming({ id: view.draft.thread, title })}
+            >
+              <span>{title}</span>
+              <Pencil />
+            </button>
+          )}
           <button
             type="button"
             className="push"
@@ -255,8 +271,22 @@ export function Chat({
           )}
         </div>
       )}
+      {renaming && (
+        <RenameChat
+          chat={renaming}
+          close={() => setRenaming(undefined)}
+          saved={(title) => {
+            setView((current) =>
+              current?.draft.thread === renaming.id ? { ...current, title } : current,
+            );
+            setRenaming(undefined);
+          }}
+        />
+      )}
       {history ? (
         <History
+          renaming={!!renaming}
+          rename={setRenaming}
           current={view?.draft.thread}
           open={(id) => {
             if (!busy) void open(id);
@@ -323,7 +353,12 @@ export function Chat({
                     )}
                     <div className="speaker row">
                       <span className="mark" />
-                      ALTER <small>{models[turn.model as Model] ?? turn.model}</small>
+                      ALTER{' '}
+                      <small>
+                        {Object.hasOwn(models, turn.model)
+                          ? models[turn.model as Model]
+                          : turn.model}
+                      </small>
                     </div>
                     <Reply turn={turn} />
                     {turn.status === 'streaming' && (

@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright-core';
 import { expect, it } from 'vitest';
 import { productName, version } from '../package.json';
+import { exportHistory, restoreHistory } from './archive';
 import { checkChat } from './chat';
 
 const packaged = import.meta.env.MODE === 'packaged';
@@ -259,8 +260,18 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
       '未完的回答',
       '',
     ]);
+    const file = join(profile, 'chats.jsonl');
+    await exportHistory(application, history, file);
     await history.locator('nav').getByText('随手记').click();
     await history.getByText('草稿已保存').waitFor();
     expect(await history.getByLabel('记录内容').inputValue()).toBe('私有草稿');
+    await application.close();
+    const empty = await mkdtemp(join(profile, 'alter-restore-'));
+    application = await electron.launch({
+      executablePath,
+      args: [`--user-data-dir=${empty}`, ...args.slice(1)],
+      timeout: 15000,
+    });
+    await restoreHistory(application, empty, file);
   }
 }, 30000);

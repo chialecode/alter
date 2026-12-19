@@ -4,7 +4,7 @@
   "description": "ALTER 个人资料与阅读工作区",
   "author": "ALTER",
   "private": true,
-  "version": "0.1.0-dev.4",
+  "version": "0.1.0-dev.5",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

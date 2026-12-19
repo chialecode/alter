@@ -1,4 +1,12 @@
-import { Check, ChevronDown, HardDrive, KeyRound, Paintbrush } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Download,
+  HardDrive,
+  KeyRound,
+  Paintbrush,
+  Upload,
+} from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { type Model, models } from '../shared/workspace';
 
@@ -44,6 +52,54 @@ export function ModelPicker({ model, choose }: Pick<Preferences, 'model' | 'choo
           </button>
         ))}
       </div>
+    </>
+  );
+}
+
+function ChatBackup() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  async function run(action: 'exportChats' | 'restoreChats') {
+    if (busy) return;
+    setBusy(true);
+    setResult('');
+    try {
+      setResult(await window.alter[action]());
+    } catch {
+      setResult(
+        action === 'exportChats'
+          ? '导出失败，请检查保存位置和可用空间。'
+          : '恢复失败，请检查备份和本机存储。',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <div className="row">
+        <span>对话备份</span>
+        <button
+          type="button"
+          className="quiet push"
+          disabled={busy}
+          onClick={() => void run('exportChats')}
+        >
+          <Download />
+          导出全部对话
+        </button>
+        <button
+          type="button"
+          className="quiet"
+          disabled={busy}
+          onClick={() => void run('restoreChats')}
+        >
+          <Upload />
+          恢复对话
+        </button>
+      </div>
+      <p>明文 JSONL 文件包含对话、标题、分支和引用。密钥和草稿仅留在本机。恢复时跳过已有对话。</p>
+      {result && <p role="status">{result}</p>}
     </>
   );
 }
@@ -164,6 +220,7 @@ export function Settings({
           </button>
         </div>
         <p>对话历史和草稿以明文保存在本机 SQLite 数据库中。</p>
+        <ChatBackup />
         <small>ALTER　v{window.alter.version}</small>
       </section>
     </div>

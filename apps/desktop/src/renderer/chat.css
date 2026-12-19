@@ -12,7 +12,7 @@
   font-size: 13px;
   flex-wrap: nowrap;
 }
-.chat-name {
+.chat-name span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -32,6 +32,14 @@
 }
 .chat .chat-tools button:disabled {
   opacity: 0.55;
+}
+.chat .chat-tools .chat-name {
+  flex: 0 1 auto;
+  min-width: 32px;
+}
+.chat-name .lucide {
+  width: 14px;
+  height: 14px;
 }
 .chat .write {
   padding-bottom: 110px;
@@ -101,9 +109,13 @@
 }
 .turn-actions :where(button) {
   padding: 8px;
+}
+.chat .chat-tools .chat-name,
+.turn-actions :where(button) {
   anchor-scope: --message-action;
   anchor-name: --message-action;
 }
+.chat-name:is(:hover, :focus-visible)::after,
 .turn-actions :where(button:is(:hover, :focus-visible))::after,
 .turn-actions [role="status"] {
   position: fixed;
@@ -123,6 +135,7 @@
   font-size: 12px;
   border-radius: 7px;
 }
+.chat-name:is(:hover, :focus-visible)::after,
 .turn-actions :where(button:not(:has([role="status"])):is(:hover, :focus-visible))::after {
   content: attr(aria-label);
 }
@@ -225,8 +238,7 @@
     display: flex;
   }
   .chat-tools button[aria-label="模型设置"],
-  .open-settings span,
-  .chat-name {
+  .open-settings span {
     display: none;
   }
 }
@@ -275,6 +287,7 @@
   color: var(--accent);
 }
 .preferences input,
+.rename-chat input,
 .find-chat input {
   flex: 1;
   min-width: 120px;
@@ -312,6 +325,38 @@
 .history h3 {
   font-size: 13px;
   margin: 20px 0 6px;
+}
+.history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.history-row .turn-actions {
+  margin: 0;
+}
+.rename-chat {
+  width: min(400px, 90%);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 60px #0002;
+  border-radius: 18px;
+  padding: 22px;
+}
+.rename-chat::backdrop {
+  background: #18181055;
+}
+.rename-chat label {
+  font-size: 16px;
+  font-weight: 500;
+}
+.rename-chat input {
+  width: 100%;
+  margin: 16px 0;
+}
+.rename-chat [role="alert"] {
+  color: var(--accent);
 }
 .history-item {
   width: 100%;

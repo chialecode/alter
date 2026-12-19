@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { BrowserWindow } from 'electron';
 import type { ChatView, Question, SendOptions, Thread, Turn } from '../shared/workspace';
+import { exportChats, restoreChats } from './chat-archive';
 import { type Message, ReplyError, reply } from './deepseek';
 
 export class Chat {
@@ -33,6 +35,7 @@ export class Chat {
         'CREATE TABLE IF NOT EXISTS turn_search (turn TEXT PRIMARY KEY REFERENCES turns(id), result TEXT NOT NULL)',
       );
       this.db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_titles (thread TEXT PRIMARY KEY, title TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS branches (
           thread TEXT PRIMARY KEY, parent TEXT NOT NULL, source TEXT NOT NULL REFERENCES turns(id)
         );
@@ -83,24 +86,46 @@ export class Chat {
             max(rowid) FILTER (WHERE :query = '' OR instr(lower(text || char(10) || answer), lower(:query)) > 0) AS hit
           FROM turns GROUP BY thread
         )
-        SELECT s.thread AS id, b.parent, substr(trim(f.text), 1, 80) AS title, l.created AS updated, s.total AS count,
-          CASE WHEN :query = '' THEN substr(h.answer, 1, 160)
+        SELECT s.thread AS id, b.parent, coalesce(n.title, substr(trim(f.text), 1, 80)) AS title, l.created AS updated, s.total AS count,
+          CASE WHEN :query = '' OR s.hit IS NULL THEN substr(l.answer, 1, 160)
           ELSE substr(h.text || char(10) || h.answer,
             max(1, instr(lower(h.text || char(10) || h.answer), lower(:query)) - 25), 160)
           END AS preview
         FROM summary s
+        LEFT JOIN chat_titles n ON n.thread=s.thread
         LEFT JOIN origins b ON b.thread = s.thread
         JOIN turns f ON f.rowid = s.first
         JOIN turns l ON l.rowid = s.last
-        JOIN turns h ON h.rowid = s.hit
+        LEFT JOIN turns h ON h.rowid = s.hit
+        WHERE s.hit IS NOT NULL OR instr(lower(n.title),lower(:query)) > 0
         UNION ALL
-        SELECT b.thread, b.parent, substr(trim(t.text), 1, 80), b.created, 0, '等待追问'
+        SELECT b.thread, b.parent, coalesce(n.title, substr(trim(t.text), 1, 80)), b.created, 0, '等待追问'
         FROM reply_branches b JOIN turns t ON t.id=b.source
+        LEFT JOIN chat_titles n ON n.thread=b.thread
         WHERE NOT EXISTS (SELECT 1 FROM turns WHERE thread=b.thread)
-          AND instr(lower(t.text),lower(:query)) > 0
+          AND (instr(lower(t.text),lower(:query)) > 0 OR instr(lower(n.title),lower(:query)) > 0)
         ORDER BY updated DESC
     `)
       .all({ query: query.trim() }) as unknown as Thread[];
+  }
+
+  rename(thread: string, title: string) {
+    const exists = this.db.prepare(
+      'SELECT 1 FROM turns WHERE thread=? UNION ALL SELECT 1 FROM reply_branches WHERE thread=? LIMIT 1',
+    );
+    if (!exists.get(thread, thread)) throw new Error('Unknown conversation');
+    this.db.prepare('INSERT OR REPLACE INTO chat_titles VALUES (?,?)').run(thread, title);
+    return title;
+  }
+
+  exportChats(window: BrowserWindow) {
+    if (this.active) return '请等待回答结束或停止生成后再导出。';
+    return exportChats(this.db, window);
+  }
+
+  restoreChats(window: BrowserWindow) {
+    if (this.active) return '请等待回答结束或停止生成后再恢复。';
+    return restoreChats(this.db, window);
   }
 
   updateDraft({ thread, id, text, source }: Question) {
@@ -148,7 +173,10 @@ export class Chat {
     const turns = this.turns(thread);
     const last = turns.at(-1);
     if (last?.status === 'streaming' && last.id !== this.active?.turn.id) last.status = 'stopped';
-    return { turns, draft, origin };
+    const title = this.db
+      .prepare('SELECT title FROM chat_titles WHERE thread=?')
+      .get(thread)?.title;
+    return { turns, draft, origin, title: typeof title === 'string' ? title : null };
   }
 
   branchFromReply(parent: string, source: string): ChatView {
@@ -161,7 +189,7 @@ export class Chat {
     this.db
       .prepare('INSERT INTO reply_branches VALUES (?,?,?,?)')
       .run(thread, parent, source, Date.now());
-    return { turns: turns.slice(0, index + 1), draft, origin: { parent, source } };
+    return { turns: turns.slice(0, index + 1), draft, origin: { parent, source }, title: null };
   }
 
   start(question: Question, key: string, options: SendOptions) {

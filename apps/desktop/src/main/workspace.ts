@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { z } from 'zod';
 import { models } from '../shared/workspace';
 import { Chat } from './chat';
+import { chatTitle } from './chat-archive';
 import { configured, readKey, saveKey } from './credentials';
 import { Vault } from './vault';
 
@@ -27,15 +28,13 @@ export function registerWorkspace() {
   }
   // Reads and publication share one queue so a late scan cannot undo a save.
   let tail = Promise.resolve();
-  function handle<T>(name: string, run: (value: unknown) => T | Promise<T>) {
+  function handle<T>(name: string, run: (value: unknown, window: BrowserWindow) => T | Promise<T>) {
     ipcMain.handle(name, (event, value: unknown) => {
-      if (
-        !BrowserWindow.fromWebContents(event.sender) ||
-        event.senderFrame !== event.sender.mainFrame
-      ) {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || event.senderFrame !== event.sender.mainFrame) {
         throw new Error('Invalid sender');
       }
-      const task = tail.then(() => run(value));
+      const task = tail.then(() => run(value, window));
       tail = task.then(
         () => {},
         () => {},
@@ -46,6 +45,12 @@ export function registerWorkspace() {
     });
   }
   handle('chat:view', (value) => conversations().view(z.uuid().nullable().parse(value)));
+  handle('chat:rename', (value) => {
+    const { thread, title } = z.object({ thread: z.uuid(), title: chatTitle }).parse(value);
+    return conversations().rename(thread, title);
+  });
+  handle('chat:export', (_, window) => conversations().exportChats(window));
+  handle('chat:restore', (_, window) => conversations().restoreChats(window));
   handle('chat:branch', (value) => {
     const { thread, source } = z.object({ thread: z.uuid(), source: z.uuid() }).parse(value);
     return conversations().branchFromReply(thread, source);

@@ -35,6 +35,7 @@ export interface Turn extends Question {
 }
 
 export interface ChatView {
+  title: string | null;
   draft: Question;
   turns: Turn[];
   origin: { parent: string; source: string } | null;
@@ -55,6 +56,9 @@ export interface Note extends Draft {
 }
 
 export interface Workspace {
+  renameChat(thread: string, title: string): Promise<string>;
+  exportChats(): Promise<string>;
+  restoreChats(): Promise<string>;
   history(query: string): Promise<Thread[]>;
   hasDeepSeekKey(): Promise<boolean>;
   chatView(thread: string | null): Promise<ChatView>;
