@@ -16,6 +16,12 @@
 
 对话交互可参考 [DeepSeek 官方指南](https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot)中的 Chat Demo，重点看流式展示、消息分支、文件输入、引用和历史导入。复用代码前核实源码及许可证。
 
+## 第一阶段的工程实现
+
+工作区由根目录的质量工具和 [桌面应用](../apps/desktop/package.json) 组成。[electron-vite](https://electron-vite.org/) 统一构建主进程、预加载脚本和渲染页面，可复用 Vite 的 React 插件。[Biome](https://biomejs.dev/) 在本地完成格式与静态检查。[Vitest](https://vitest.dev/) 运行仓库检查和桌面测试，后者通过 [Playwright 的 Electron 接口](https://playwright.dev/docs/api/class-electron) 启动项目自身的运行包。锁定版本见 [pnpm 锁文件](../pnpm-lock.yaml)。TypeScript 使用 Apache-2.0，Biome 可选 MIT 或 Apache-2.0，Playwright Core 使用 Apache-2.0，pnpm、Electron、React、Vite、electron-vite 和 Vitest 使用 MIT。
+
+[主进程](../apps/desktop/src/main/index.ts) 负责窗口生命周期，开发环境单独存放应用状态。开启沙箱和上下文隔离。[预加载脚本](../apps/desktop/src/preload/index.ts) 只公开只读版本信息，[React 页面](../apps/desktop/src/renderer/main.tsx) 在独立的浏览器类型环境中编译。构建后的页面加载本地资源。[启动测试](../apps/desktop/smoke/startup.test.ts) 使用一次性配置目录，确认预加载接口可用且页面无法直接调用 Node.js 的 `require`。
+
 ## 运行边界
 
 - `apps/desktop` 的 React 渲染进程负责界面。主进程通过预加载脚本暴露有限的 IPC 接口，校验输入并负责文件、数据库、凭据和模型请求。密钥使用系统安全存储，日志和普通导出排除凭据。

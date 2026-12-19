@@ -41,8 +41,32 @@ ALTER 取意于 *alter ego*（另一个自我）和 *alter*（改变）。我希
 
 AI 对话是主要的沟通方式。我也可以直接写下一段话，保存到个人资料库。手写笔记是普通的 Markdown 文件，我可以在文件管理器里找到它，用自己喜欢的编辑器继续写。回到 ALTER 时，我能看到哪些笔记变了，具体改了哪几行。
 
-项目目前处于设计阶段。v0.0.1 计划在 Windows 桌面端支持恢复草稿、离线保存 Markdown 笔记、逐条浏览原文和查看外部修改。v0.1.0 接入模型。
+v0.0.1 已完成工程初始化。桌面开发版可以打开 ALTER 窗口，显示版本号并跟随系统配色。后续阶段将实现草稿恢复、Markdown 资料库、外部修改比对和 Windows 打包。v0.1.0 接入模型。
 
 - [产品与开发路线](docs/roadmap.md) 描述桌面和手机上的使用场景，以及每个版本怎样验收。
 - [技术决策](docs/architecture.md) 记录技术选型、数据归属、记忆来源和跨端边界。
 - [仓库约定](AGENTS.md) 说明如何在新电脑上接手开发、配置项目身份和替换托管或 CI 服务。
+
+## 在本机运行
+
+在 Git 工作副本根目录操作。推荐使用 [.node-version](.node-version) 指定的 Node.js 26.15.1 LTS 和 [package.json](package.json) 指定的 pnpm 11.24.0。可用 `npm install --global pnpm@11.24.0` 安装该版本的 pnpm。首个验证平台为 Windows x64，桌面启动和冒烟测试需要图形会话。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm setup:desktop
+pnpm dev
+```
+
+首次安装从 npm 获取依赖，第二步准备当前系统和架构的 Electron 运行包。开发服务器只监听回环地址。关闭开发窗口后再验证构建，两个命令共用 `apps/desktop/out/` 输出目录。
+
+| 根目录命令 | 用途 |
+| --- | --- |
+| `pnpm check` | 检查 Git 差异、Biome 格式与静态规则、严格类型、文档本地链接和私有数据路径。可分别运行 `pnpm lint`、`pnpm typecheck`、`pnpm test`。 |
+| `pnpm format` | 写入 Biome 的格式化与安全修复。 |
+| `pnpm build` | 构建主进程、预加载脚本和 React 页面。 |
+| `pnpm test:desktop` | 使用独立临时配置启动上次构建，检查窗口、版本桥接与渲染隔离。 |
+| `pnpm verify` | 顺序执行常规检查、构建和桌面冒烟测试。 |
+
+### 离线与换机
+
+同一平台和架构已缓存固定版本的 pnpm、依赖及 Electron 压缩包时，可用 `pnpm install --offline --frozen-lockfile` 安装，再运行 `pnpm setup:desktop` 和 `pnpm verify`。pnpm 的离线参数仅控制依赖安装。Electron 单独维护下载缓存，缺失时会尝试下载。新设备首次联网准备依赖后即可本地开发和验证。源码、锁文件和工程配置随 Git 同步，项目提交身份按仓库约定逐机设置。
