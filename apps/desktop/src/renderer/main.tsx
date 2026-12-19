@@ -1,14 +1,352 @@
+import {
+  ArrowUp,
+  HardDrive,
+  History,
+  LibraryBig,
+  Monitor,
+  Moon,
+  PanelLeft,
+  SquarePen,
+  Sun,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { Draft, Note } from '../shared/workspace';
+import { Landscape } from './Landscape';
+import { Detail, List, title } from './Notebook';
 import './style.css';
+
+const pages = { write: '随手记', library: '资料库', changes: '最近变更' };
+type Page = keyof typeof pages;
+const themes = { system: '跟随系统', light: '浅色', dark: '深色' };
+const accents = { clay: '陶土橙', pine: '松绿', iris: '鸢尾蓝' };
+const api = window.alter;
+
+function Appearance() {
+  const [theme, setTheme] = useState(localStorage.getItem('theme') ?? 'system');
+  const [accent, setAccent] = useState(localStorage.getItem('accent') ?? 'clay');
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.accent = accent;
+    localStorage.setItem('theme', theme);
+    localStorage.setItem('accent', accent);
+  }, [theme, accent]);
+  const Icon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+  return (
+    <div className="appearance">
+      <label>
+        <Icon />
+        <select value={theme} aria-label="外观" onChange={(e) => setTheme(e.target.value)}>
+          {Object.entries(themes).map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="swatches">
+        {Object.entries(accents).map(([id, name]) => (
+          <button
+            type="button"
+            data-accent={id}
+            key={id}
+            title={name}
+            aria-label={name}
+            aria-pressed={accent === id}
+            onClick={() => setAccent(id)}
+          >
+            <span />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [page, setPage] = useState<Page>('write');
+  const [fold, setFold] = useState(localStorage.getItem('fold') === 'yes');
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [selection, select] = useState<Pick<Note, 'id' | 'path'> | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [draftError, setDraftError] = useState('');
+  const input = useRef<HTMLTextAreaElement>(null);
+  const latest = useRef<Draft | null>(null);
+  const committing = useRef(false);
+  const selected =
+    notes.find((n) => n.id === selection?.id && n.path === selection.path) ??
+    notes.find((n) => n.id === selection?.id);
+  const changes = notes.some((n) => n.changed !== null || n.status !== 'available');
+
+  const refresh = useCallback(async () => {
+    try {
+      setNotes(await api.scan());
+      setProblem('');
+    } catch {
+      setProblem('无法读取资料库，请检查笔记目录和文件编码。');
+    }
+  }, []);
+  const load = useCallback(async () => {
+    try {
+      const restored = await api.loadDraft();
+      latest.current = restored;
+      setDraft(restored);
+      requestAnimationFrame(() => input.current?.focus());
+      setDraftError('');
+    } catch {
+      setDraftError('无法读取草稿');
+    }
+  }, []);
+  useEffect(() => {
+    void refresh().then(load);
+    const unsubscribe = api.onChange(refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [load, refresh]);
+  useEffect(() => {
+    if (!dirty && !saving) return;
+    const prevent = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', prevent);
+    return () => window.removeEventListener('beforeunload', prevent);
+  }, [dirty, saving]);
+
+  function navigate(next: Page) {
+    setPage(next);
+    select(null);
+    if (next === 'write') requestAnimationFrame(() => input.current?.focus());
+    else void refresh();
+  }
+  function toggle() {
+    setFold(!fold);
+    localStorage.setItem('fold', fold ? 'no' : 'yes');
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        toggle();
+      }
+      if (event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        navigate('write');
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  });
+
+  async function persist(next: Draft) {
+    latest.current = next;
+    setDraft(next);
+    setDirty(true);
+    setDraftError('');
+    try {
+      await api.updateDraft(next);
+      if (latest.current === next) setDirty(false);
+    } catch {
+      if (latest.current === next) setDraftError('草稿保存失败');
+    }
+  }
+  async function save() {
+    if (committing.current || !draft?.text.trim()) return;
+    committing.current = true;
+    setSaving(true);
+    setDraftError('');
+    try {
+      await api.save(draft);
+      if (latest.current === draft) {
+        const blank = { id: crypto.randomUUID(), text: '' };
+        latest.current = blank;
+        setDraft(blank);
+        setDirty(false);
+        setPage('library');
+        select(null);
+      }
+      await refresh();
+    } catch {
+      if (latest.current === draft) setDraftError('记录保存失败');
+      else setProblem('上一条记录保存失败，当前草稿已保留。');
+    } finally {
+      committing.current = false;
+      setSaving(false);
+    }
+  }
+  async function reveal(id?: string) {
+    try {
+      await api.reveal(id);
+    } catch {
+      setProblem('无法定位文件，请刷新资料库。');
+    }
+  }
+  return (
+    <div className={fold ? 'shell folded' : 'shell'}>
+      <aside>
+        <h1>
+          <span className="mark" />
+          ALTER
+        </h1>
+        <nav aria-label="主导航">
+          <button type="button" aria-pressed={page === 'write'} onClick={() => navigate('write')}>
+            <SquarePen />
+            随手记
+          </button>
+          <button
+            type="button"
+            aria-pressed={page === 'library'}
+            onClick={() => navigate('library')}
+          >
+            <LibraryBig />
+            资料库
+          </button>
+          <button
+            type="button"
+            aria-pressed={page === 'changes'}
+            onClick={() => navigate('changes')}
+          >
+            <History />
+            最近变更{changes && <span className="pip" />}
+          </button>
+        </nav>
+        <div className="recent">
+          {notes.length > 0 && <h3>近期记录</h3>}
+          {notes.slice(0, 6).map((note) => (
+            <button
+              key={note.id + note.path}
+              type="button"
+              aria-current={selected === note}
+              title={note.path}
+              onClick={() => {
+                setPage('library');
+                select(note);
+              }}
+            >
+              {title(note)}
+            </button>
+          ))}
+        </div>
+        <div className="foot">
+          <Appearance />
+          <button type="button" onClick={() => reveal()}>
+            <HardDrive />
+            本地资料库<small>v{api.version}</small>
+          </button>
+        </div>
+      </aside>
+      <main>
+        <header className="row">
+          <button
+            type="button"
+            className="icon"
+            aria-label={fold ? '展开侧栏' : '收起侧栏'}
+            onClick={toggle}
+          >
+            <PanelLeft />
+          </button>
+          <span>{pages[page]}</span>
+          {fold && (
+            <button
+              type="button"
+              className="quiet push"
+              onClick={() => navigate(page === 'write' ? 'library' : 'write')}
+            >
+              {page === 'write' ? '资料库' : '随手记'}
+            </button>
+          )}
+        </header>
+        {problem && (
+          <div className="warning" role="alert">
+            {problem}
+            <button type="button" onClick={refresh}>
+              刷新
+            </button>
+          </div>
+        )}
+        <div className="content" key={selected?.path ?? page}>
+          {page === 'write' ? (
+            <section className="write">
+              <Landscape />
+              <h2>今天在想些什么？</h2>
+              <div className="compose">
+                <textarea
+                  ref={input}
+                  rows={3}
+                  disabled={!draft}
+                  value={draft?.text ?? ''}
+                  aria-label="记录内容"
+                  placeholder="写下一句话，或一段还没想完的事…"
+                  onChange={(event) =>
+                    void persist({ id: crypto.randomUUID(), text: event.target.value })
+                  }
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter' &&
+                      (event.ctrlKey || event.metaKey) &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
+                      event.preventDefault();
+                      void save();
+                    }
+                  }}
+                />
+                <div className="row actions">
+                  {draftError ? (
+                    <button
+                      type="button"
+                      className="retry"
+                      onClick={() => (draft ? (dirty ? persist(draft) : save()) : load())}
+                    >
+                      {draftError} · 重试
+                    </button>
+                  ) : (
+                    <small aria-live="polite">
+                      {dirty ? '正在保存…' : draft?.text ? '草稿已保存' : '仅存本机'}
+                    </small>
+                  )}
+                  <button
+                    type="button"
+                    className="primary push"
+                    title="Ctrl / ⌘ + Enter"
+                    disabled={!draft?.text.trim() || saving}
+                    onClick={save}
+                  >
+                    {saving ? '保存中…' : '保存为记录'}
+                    <ArrowUp />
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : selected ? (
+            <Detail
+              note={selected}
+              changes={page === 'changes'}
+              back={() => select(null)}
+              reveal={() => reveal(selected.id)}
+            />
+          ) : (
+            <List
+              changes={page === 'changes'}
+              notes={notes}
+              open={select}
+              refresh={refresh}
+              write={() => navigate('write')}
+            />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing application root');
-
-createRoot(root).render(
-  <main>
-    <div className="mark" aria-hidden="true" />
-    <h1>ALTER</h1>
-    <p lang="en">Another you. Growing with you.</p>
-    <small>v{window.alter.version}</small>
-  </main>,
-);
+createRoot(root).render(<App />);
