@@ -191,8 +191,21 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
     await history.getByLabel('搜索对话').fill('不存在的对话内容');
     await history.getByText('没有找到匹配的对话').waitFor();
     await history.getByLabel('清空搜索').click();
-    await history.locator('.history-item').filter({ hasText: '新问题' }).click();
+    await history.getByLabel('搜索对话').fill('分支追问');
+    await history.locator('.history-item').filter({ hasText: '分支追问' }).click();
+    await history.getByText('回答 9', { exact: true }).waitFor();
+    expect(await history.locator('.reply').allTextContents()).toEqual([
+      '你好，春天。',
+      '回答 8',
+      '回答 9',
+    ]);
+    await history.getByText('原对话', { exact: true }).click();
+    await history.getByText('回答 7', { exact: true }).waitFor();
+    await history.getByText('原对话', { exact: true }).click();
     await history.locator('.prompt').filter({ hasText: '新问题' }).waitFor();
+    await expect.poll(() => history.getByLabel('对话消息').inputValue()).toBe('重启后继续编辑');
+    expect(await history.getByText('回答 6', { exact: true }).isVisible()).toBe(true);
+    await history.getByText('取消编辑').click();
     await expect.poll(() => history.getByLabel('对话消息').inputValue()).toBe('这个问题还没想好');
     await history.getByLabel('对话历史').click();
     await history.getByLabel('搜索对话').fill('未完的回答');

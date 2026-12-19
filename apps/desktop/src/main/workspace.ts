@@ -7,7 +7,11 @@ import { configured, readKey, saveKey } from './credentials';
 import { Vault } from './vault';
 
 const draft = z.object({ id: z.uuid(), text: z.string() });
-const question = draft.extend({ thread: z.uuid(), text: z.string().max(100000) });
+const question = draft.extend({
+  thread: z.uuid(),
+  text: z.string().max(100000),
+  source: z.uuid().optional(),
+});
 
 export function registerWorkspace() {
   const vault = new Vault(app.getPath('userData'));
@@ -45,6 +49,7 @@ export function registerWorkspace() {
   handle('chat:history', (value) => conversations().history(z.string().max(200).parse(value)));
   handle('chat:configured', configured);
   handle('chat:draft', (value) => conversations().updateDraft(question.parse(value)));
+  handle('chat:cancel-edit', (value) => conversations().cancelEdit(z.uuid().parse(value)));
   handle('chat:key', async (value) => {
     const key = z
       .string()
@@ -71,7 +76,7 @@ export function registerWorkspace() {
     if (!prompt.text.trim()) throw new Error('Empty question');
     const key = await readKey();
     if (closed) throw new Error('Workspace closed');
-    conversations().start(prompt, key, options);
+    return conversations().start(prompt, key, options);
   });
   handle('chat:stop', (value) => chat?.stop(z.uuid().parse(value)));
   handle('draft:read', () => vault.loadDraft());

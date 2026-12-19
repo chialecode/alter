@@ -1,4 +1,4 @@
-import { ArrowLeft, MessagesSquare, Search, X } from 'lucide-react';
+import { ArrowLeft, GitBranch, MessagesSquare, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Thread } from '../shared/workspace';
 
@@ -118,7 +118,7 @@ export function History({
               aria-current={row.id === current}
               onClick={() => open(row.id)}
             >
-              <MessagesSquare />
+              {row.parent ? <GitBranch aria-label="对话分支" /> : <MessagesSquare />}
               <span>
                 <strong>{row.title}</strong>
                 <small>
@@ -128,7 +128,7 @@ export function History({
               <small>
                 {time.format(row.updated)}
                 <br />
-                {row.id === current ? '当前对话' : `${row.count} 轮`}
+                {row.id === current ? '当前对话' : row.parent ? '对话分支' : `${row.count} 轮`}
               </small>
             </button>
           </div>

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('alter', {
   version,
   chatView: (thread) => ipcRenderer.invoke('chat:view', thread),
   updateQuestion: (question) => ipcRenderer.invoke('chat:draft', question),
+  cancelEdit: (thread) => ipcRenderer.invoke('chat:cancel-edit', thread),
   setDeepSeekKey: (key) => ipcRenderer.invoke('chat:key', key),
   history: (query) => ipcRenderer.invoke('chat:history', query),
   hasDeepSeekKey: () => ipcRenderer.invoke('chat:configured'),

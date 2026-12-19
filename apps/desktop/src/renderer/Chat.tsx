@@ -1,9 +1,12 @@
 import {
   ArrowUp,
   Settings as Gear,
+  GitBranch,
   Globe,
   History as HistoryIcon,
+  Pencil,
   Plus,
+  RotateCcw,
   Square,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -18,6 +21,10 @@ const api = window.alter;
 function updateTurn(view: ChatView, turn: Turn): ChatView {
   const turns = view.turns.at(-1)?.id === turn.id ? view.turns.slice(0, -1) : view.turns;
   return { ...view, turns: [...turns, turn] };
+}
+
+function branchQuestion(thread: string, turn: Turn): Question {
+  return { thread, source: turn.id, id: crypto.randomUUID(), text: turn.text };
 }
 
 export function Chat({
@@ -50,21 +57,27 @@ export function Chat({
   const [dirty, setDirty] = useState(false);
   const [draftError, setDraftError] = useState(false);
   const latest = useRef<Question | null>(null);
+  const pendingSave = useRef<Promise<void> | null>(null);
   const [sending, setSending] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const returnTo = useRef<string | null>(null);
   const text = view?.draft.text ?? '';
+  const source = view?.draft.source;
   const turns = view?.turns ?? [];
+  const editIndex = turns.findIndex((turn) => turn.id === source);
+  const title = turns.find((turn) => turn.thread === view?.draft.thread)?.text;
   const last = turns.at(-1);
   const answering = last?.status === 'streaming';
   const busy = sending || answering || loading;
 
-  const open = useCallback(async (id: string | null) => {
+  const open = useCallback(async (id: string | null, target?: string) => {
     setLoading(true);
     setError('');
     try {
       const next = await api.chatView(id);
+      returnTo.current = target ?? null;
       follow.current = true;
       latest.current = next.draft;
       setView(next);
@@ -89,12 +102,21 @@ export function Chat({
   }, [visible, view, open]);
   const editing = visible && !!view && !loading && !history;
   useEffect(() => {
-    if (editing) input.current?.focus();
-  }, [editing]);
+    const field = input.current;
+    if (!editing || !field) return;
+    field.focus();
+    if (source) field.setSelectionRange(field.value.length, field.value.length);
+  }, [editing, source]);
   useEffect(() => {
     const area = scroll.current;
+    const target = returnTo.current ?? source;
+    if (visible && area && target) {
+      document.getElementById(target)?.scrollIntoView({ block: 'start' });
+      returnTo.current = null;
+      return;
+    }
     if (visible && last && area && follow.current) area.scrollTop = area.scrollHeight;
-  }, [visible, last]);
+  }, [visible, last, source]);
 
   useEffect(() => {
     if (!dirty && !sending) return;
@@ -111,15 +133,35 @@ export function Chat({
     setDirty(true);
     setDraftError(false);
     try {
-      await api.updateQuestion(draft);
+      pendingSave.current = api.updateQuestion(draft);
+      await pendingSave.current;
       if (latest.current === draft) setDirty(false);
     } catch {
       if (latest.current === draft) setDraftError(true);
     }
   }
 
+  async function cancelEdit() {
+    if (!view || busy) return;
+    setLoading(true);
+    setError('');
+    try {
+      const draft = await api.cancelEdit(view.draft.thread);
+      latest.current = draft;
+      returnTo.current = view.draft.source ?? null;
+      setView({ ...view, draft });
+      setWeb(false);
+      setDirty(false);
+      setDraftError(false);
+    } catch {
+      setError('无法取消编辑，请检查本机存储。');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function send(question: Question) {
-    if (!view || busy || !question.text.trim()) return;
+    if (!view || busy || draftError || !question.text.trim()) return;
     if (!configured) {
       settings();
       return;
@@ -128,8 +170,15 @@ export function Chat({
     setError('');
     follow.current = true;
     try {
-      await api.ask(question, { model, web: model === 'deepseek-flash' && web });
+      if (dirty) await pendingSave.current;
+      const thread = await api.ask(question, { model, web: model === 'deepseek-flash' && web });
       setWeb(false);
+      if (question.source) {
+        setDirty(false);
+        setDraftError(false);
+        await open(thread);
+        return;
+      }
       if (latest.current === question) {
         const blank = { id: crypto.randomUUID(), thread: question.thread, text: '' };
         latest.current = blank;
@@ -161,7 +210,18 @@ export function Chat({
             <HistoryIcon />
             对话历史
           </button>
-          {turns[0] && <span className="chat-name">{turns[0].text}</span>}
+          {view?.origin && (
+            <button
+              type="button"
+              className="origin"
+              disabled={busy || dirty}
+              onClick={() => view.origin && void open(view.origin.parent, view.origin.source)}
+            >
+              <GitBranch />
+              原对话
+            </button>
+          )}
+          {title && <span className="chat-name">{title}</span>}
           <button
             type="button"
             className="push"
@@ -207,8 +267,10 @@ export function Chat({
                 }}
               >
                 {turns.map((turn) => (
-                  <div key={turn.id} className="exchange">
-                    <p className="prompt">{turn.text}</p>
+                  <div key={turn.id} id={turn.id} className="exchange">
+                    <p className="prompt" aria-current={turn.id === source}>
+                      {turn.text}
+                    </p>
                     <div className="speaker row">
                       <span className="mark" />
                       ALTER <small>{models[turn.model as Model] ?? turn.model}</small>
@@ -217,17 +279,41 @@ export function Chat({
                     {turn.status === 'streaming' && (
                       <small role="status">{turn.answer ? '正在生成…' : '等待回答…'}</small>
                     )}
-                    {(turn.status === 'failed' || turn.status === 'stopped') && (
-                      <div className="row">
-                        <small>{turn.error || '已停止生成'}</small>
-                        {turn === last && (
+                    {turn.status !== 'complete' && turn.status !== 'streaming' && (
+                      <small>{turn.error || '已停止生成'}</small>
+                    )}
+                    {turn.status !== 'streaming' && !source && (
+                      <div className="row turn-actions">
+                        <button
+                          type="button"
+                          disabled={busy || dirty}
+                          onClick={() => {
+                            follow.current = true;
+                            setWeb(false);
+                            setError('');
+                            void persist(branchQuestion(view.draft.thread, turn));
+                          }}
+                        >
+                          <Pencil />
+                          编辑提问
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || dirty}
+                          title="使用当前模型在新分支中回答，保留原对话"
+                          onClick={() => void send(branchQuestion(view.draft.thread, turn))}
+                        >
+                          <RotateCcw />
+                          重新生成
+                        </button>
+                        {turn === last && turn.status !== 'complete' && (
                           <button
                             type="button"
                             className="quiet"
-                            disabled={busy}
+                            disabled={busy || dirty}
                             onClick={() =>
                               void send({
-                                thread: turn.thread,
+                                thread: view.draft.thread,
                                 id: crypto.randomUUID(),
                                 text: turn.text,
                               })
@@ -248,22 +334,46 @@ export function Chat({
               </>
             )}
             <div className="compose">
+              {source && (
+                <div className="row edit-heading">
+                  <GitBranch />
+                  从第 {editIndex + 1} 轮分支，仅沿用此前对话
+                  <button
+                    type="button"
+                    className="quiet push"
+                    disabled={busy}
+                    onClick={() => void cancelEdit()}
+                  >
+                    取消编辑
+                  </button>
+                </div>
+              )}
               <textarea
                 aria-label="对话消息"
                 ref={input}
                 rows={2}
                 maxLength={100000}
                 disabled={loading}
+                readOnly={sending}
                 placeholder="写下你的问题…"
                 value={text}
                 onChange={(event) =>
                   void persist({
-                    thread: view.draft.thread,
+                    ...view.draft,
                     id: crypto.randomUUID(),
                     text: event.target.value,
                   })
                 }
                 onKeyDown={(event) => {
+                  if (
+                    event.key === 'Escape' &&
+                    source &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    void cancelEdit();
+                  }
                   if (
                     event.key === 'Enter' &&
                     (event.ctrlKey || event.metaKey) &&
@@ -294,7 +404,12 @@ export function Chat({
                   <span>联网搜索</span>
                 </button>
                 {draftError ? (
-                  <button type="button" className="retry" onClick={() => void persist(view.draft)}>
+                  <button
+                    type="button"
+                    className="retry"
+                    disabled={busy}
+                    onClick={() => void persist(view.draft)}
+                  >
                     草稿失败 · 重试
                   </button>
                 ) : (
@@ -317,7 +432,7 @@ export function Chat({
                   <button
                     type="button"
                     className="primary push"
-                    disabled={!text.trim() || busy}
+                    disabled={!text.trim() || busy || draftError}
                     title="Ctrl / ⌘ + Enter"
                     onClick={() => void send(view.draft)}
                   >

@@ -13,6 +13,7 @@ export interface SearchResult {
 }
 export interface Thread {
   id: string;
+  parent: string | null;
   title: string;
   preview: string;
   updated: number;
@@ -21,6 +22,7 @@ export interface Thread {
 
 export interface Question extends Draft {
   thread: string;
+  source?: string | undefined;
 }
 
 export interface Turn extends Question {
@@ -35,6 +37,7 @@ export interface Turn extends Question {
 export interface ChatView {
   draft: Question;
   turns: Turn[];
+  origin: { parent: string; source: string } | null;
 }
 
 export interface Draft {
@@ -56,8 +59,9 @@ export interface Workspace {
   hasDeepSeekKey(): Promise<boolean>;
   chatView(thread: string | null): Promise<ChatView>;
   updateQuestion(question: Question): Promise<void>;
+  cancelEdit(thread: string): Promise<Question>;
   setDeepSeekKey(key: string | null): Promise<void>;
-  ask(question: Question, options: SendOptions): Promise<void>;
+  ask(question: Question, options: SendOptions): Promise<string>;
   stop(id: string): Promise<void>;
   onTurn(update: (turn: Turn) => void): () => void;
   version: string;

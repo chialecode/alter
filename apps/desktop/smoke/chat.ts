@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { ElectronApplication, Page } from 'playwright-core';
 import { expect } from 'vitest';
 
@@ -32,10 +33,11 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
               ],
             }
           : {};
+      const content = requests.length > 4 ? `回答 ${requests.length}` : '**你好，春天。**';
       const data = JSON.stringify({
         choices: [
           {
-            delta: { ...citations, content: partial ? '未完的回答' : '**你好，春天。**' },
+            delta: { ...citations, content: partial ? '未完的回答' : content },
             finish_reason: partial ? null : 'stop',
           },
         ],
@@ -88,6 +90,10 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await page.getByText('重新发送').click();
   await page.getByText(/密钥无效/).waitFor();
   expect(await page.locator('body').innerText()).not.toContain('sensitive error body');
+  await page.getByRole('button', { name: '编辑提问' }).last().click();
+  await page.getByText('取消编辑').waitFor();
+  expect(await page.getByText('已停止生成').isVisible()).toBe(true);
+  await page.getByText('取消编辑').click();
   await page.getByText('新对话', { exact: true }).click();
   await page.getByText('想聊点什么？').waitFor();
   await page.getByLabel('选择模型').click();
@@ -111,6 +117,82 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
       thinking: { type: 'disabled' },
     })),
   );
+  const submit = async (text: string, answer: string) => {
+    await input.fill(text);
+    await input.press('Control+Enter');
+    await page.getByText(answer, { exact: true }).waitFor();
+  };
+  await submit('第二问', '回答 5');
+  await submit('第三问', '回答 6');
+  const foreignSource = await page.evaluate(async () => {
+    const [current, other] = await window.alter.history('');
+    if (!current || !other) throw new Error('Missing test conversations');
+    const [turn] = (await window.alter.chatView(other.id)).turns;
+    if (!turn) throw new Error('Missing test message');
+    return { thread: current.id, source: turn.id, id: crypto.randomUUID(), text: '跨会话请求' };
+  });
+  await expect(
+    page.evaluate(
+      (question) => window.alter.ask(question, { model: 'deepseek-flash', web: false }),
+      foreignSource,
+    ),
+  ).rejects.toThrow('Workspace operation failed');
+  await input.fill('原对话的私有草稿');
+  await page.getByText('草稿已保存').waitFor();
+  const edit = page.getByRole('button', { name: '编辑提问' });
+  await edit.nth(1).click();
+  await expect.poll(() => input.inputValue()).toBe('第二问');
+  await input.fill('暂时修改');
+  await input.press('Escape');
+  await expect.poll(() => input.inputValue()).toBe('原对话的私有草稿');
+  expect(await requests()).toHaveLength(6);
+  await edit.nth(1).click();
+  await page.getByText('取消编辑').waitFor();
+  await page.getByText('草稿已保存').waitFor();
+  const db = new DatabaseSync(join(profile, 'conversations.sqlite'));
+  try {
+    db.exec(
+      "CREATE TRIGGER reject_edit BEFORE INSERT ON edits BEGIN SELECT RAISE(FAIL, 'test'); END",
+    );
+    await input.fill('保存失败的编辑');
+    await page.getByText(/草稿失败/).waitFor();
+    await input.press('Control+Enter');
+    expect(await page.getByRole('button', { name: '发送', exact: true }).isDisabled()).toBe(true);
+    expect(await requests()).toHaveLength(6);
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS reject_edit');
+    db.close();
+  }
+  await submit('改写后的第二问', '回答 7');
+  expect(await page.locator('.prompt').allTextContents()).toEqual(['新问题', '改写后的第二问']);
+  const prefix = [
+    { role: 'user', content: '新问题' },
+    { role: 'assistant', content: '**你好，春天。**' },
+    { role: 'user', content: '改写后的第二问' },
+  ];
+  expect((await requests()).at(-1)).toMatchObject({ messages: prefix });
+  const regenerate = page.getByRole('button', { name: '重新生成' });
+  await regenerate.last().click();
+  await page.getByText('回答 8', { exact: true }).waitFor();
+  expect((await requests()).at(-1)).toMatchObject({ messages: prefix });
+  await submit('分支追问', '回答 9');
+  expect((await requests()).at(-1)).toMatchObject({
+    messages: [
+      ...prefix,
+      { role: 'assistant', content: '回答 8' },
+      { role: 'user', content: '分支追问' },
+    ],
+  });
+  await regenerate.first().click();
+  await page.getByText('回答 10', { exact: true }).waitFor();
+  expect((await requests()).at(-1)).toMatchObject({ messages: [prefix[0]] });
+  const original = page.getByRole('button', { name: '原对话', exact: true });
+  for (const expected of ['回答 9', '回答 7', '回答 6']) {
+    await original.click();
+    await page.getByText(expected, { exact: true }).waitFor();
+  }
+  expect(await input.inputValue()).toBe('原对话的私有草稿');
+  expect(await page.locator('.prompt').allTextContents()).toEqual(['新问题', '第二问', '第三问']);
   await page.getByLabel('模型设置', { exact: true }).click();
   expect(await page.locator('#provider-key').inputValue()).toBe('');
   await page.getByText('移除密钥').click();
@@ -118,6 +200,10 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await page.keyboard.press('Escape');
   await page.getByText('配置密钥').waitFor();
   await input.fill('这个问题还没想好');
+  await page.getByText(/草稿已保存/).waitFor();
+  await edit.first().click();
+  await page.getByText('取消编辑').waitFor();
+  await input.fill('重启后继续编辑');
   await page.getByText(/草稿已保存/).waitFor();
   await page.getByText('新对话', { exact: true }).click();
   await page.getByText('想聊点什么？').waitFor();
@@ -130,5 +216,5 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await page.locator('.preferences').waitFor({ state: 'hidden' });
   await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
   expect((await readFile(join(profile, 'conversations.sqlite'))).includes(key)).toBe(false);
-  expect(await requests()).toHaveLength(4);
+  expect(await requests()).toHaveLength(10);
 }

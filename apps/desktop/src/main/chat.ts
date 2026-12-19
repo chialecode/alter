@@ -32,6 +32,14 @@ export class Chat {
       this.db.exec(
         'CREATE TABLE IF NOT EXISTS turn_search (turn TEXT PRIMARY KEY REFERENCES turns(id), result TEXT NOT NULL)',
       );
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS branches (
+          thread TEXT PRIMARY KEY, parent TEXT NOT NULL, source TEXT NOT NULL REFERENCES turns(id)
+        );
+        CREATE TABLE IF NOT EXISTS edits (
+          thread TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES turns(id), id TEXT NOT NULL, text TEXT NOT NULL
+        );
+      `);
       this.db.exec("UPDATE turns SET status='stopped' WHERE status='streaming'");
     } catch (error) {
       this.db.close();
@@ -40,9 +48,18 @@ export class Chat {
   }
 
   private turns(thread: string) {
+    // Follow the owner of the replaced turn. It can be an ancestor of the displayed thread.
     const rows = this.db
-      .prepare(`SELECT t.*, s.result FROM turns t LEFT JOIN turn_search s ON s.turn=t.id
-      WHERE thread=? ORDER BY t.rowid`)
+      .prepare(`
+        WITH RECURSIVE path(thread, cutoff) AS (
+          SELECT ?, NULL
+          UNION
+          SELECT t.thread, t.rowid FROM path p
+          JOIN branches b ON b.thread=p.thread JOIN turns t ON t.id=b.source
+        )
+        SELECT t.*, s.result FROM path p JOIN turns t ON t.thread=p.thread
+        LEFT JOIN turn_search s ON s.turn=t.id
+        WHERE p.cutoff IS NULL OR t.rowid < p.cutoff ORDER BY t.rowid`)
       .all(thread) as unknown as (Omit<Turn, 'search'> & { result: string | null })[];
     return rows.map(({ result, ...turn }) => ({
       ...turn,
@@ -59,12 +76,13 @@ export class Chat {
             max(rowid) FILTER (WHERE :query = '' OR instr(lower(text || char(10) || answer), lower(:query)) > 0) AS hit
           FROM turns GROUP BY thread
         )
-        SELECT s.thread AS id, substr(trim(f.text), 1, 80) AS title, l.created AS updated, s.total AS count,
+        SELECT s.thread AS id, b.parent, substr(trim(f.text), 1, 80) AS title, l.created AS updated, s.total AS count,
           CASE WHEN :query = '' THEN substr(h.answer, 1, 160)
           ELSE substr(h.text || char(10) || h.answer,
             max(1, instr(lower(h.text || char(10) || h.answer), lower(:query)) - 25), 160)
           END AS preview
         FROM summary s
+        LEFT JOIN branches b ON b.thread = s.thread
         JOIN turns f ON f.rowid = s.first
         JOIN turns l ON l.rowid = s.last
         JOIN turns h ON h.rowid = s.hit
@@ -73,9 +91,28 @@ export class Chat {
       .all({ query: query.trim() }) as unknown as Thread[];
   }
 
-  updateDraft({ thread, id, text }: Question) {
+  updateDraft({ thread, id, text, source }: Question) {
+    if (source) {
+      this.db
+        .prepare('INSERT OR REPLACE INTO edits VALUES (?,?,?,?)')
+        .run(thread, source, id, text);
+      return;
+    }
     if (text) this.db.prepare('INSERT OR REPLACE INTO drafts VALUES (?,?,?)').run(thread, id, text);
     else this.db.prepare('DELETE FROM drafts WHERE thread=?').run(thread);
+  }
+
+  private draft(thread: string): Question {
+    const row = this.db.prepare('SELECT id,text FROM drafts WHERE thread=?').get(thread);
+    return row
+      ? { thread, id: String(row.id), text: String(row.text) }
+      : { thread, id: randomUUID(), text: '' };
+  }
+
+  cancelEdit(thread: string) {
+    const draft = this.draft(thread);
+    this.db.prepare('DELETE FROM edits WHERE thread=?').run(thread);
+    return draft;
   }
 
   view(requested: string | null): ChatView {
@@ -88,20 +125,29 @@ export class Chat {
         )
         .get()?.thread;
     const thread = typeof pending === 'string' ? pending : randomUUID();
-    const row = this.db.prepare('SELECT id,text FROM drafts WHERE thread=?').get(thread);
-    const draft = row
-      ? { thread, id: String(row.id), text: String(row.text) }
-      : { thread, id: randomUUID(), text: '' };
+    const edit = this.db.prepare('SELECT * FROM edits WHERE thread=?').get(thread);
+    const draft = edit
+      ? { thread, id: String(edit.id), text: String(edit.text), source: String(edit.source) }
+      : this.draft(thread);
+    const branch = this.db.prepare('SELECT parent,source FROM branches WHERE thread=?').get(thread);
+    const origin = branch ? { parent: String(branch.parent), source: String(branch.source) } : null;
     const turns = this.turns(thread);
     const last = turns.at(-1);
     if (last?.status === 'streaming' && last.id !== this.active?.turn.id) last.status = 'stopped';
-    return { turns, draft };
+    return { turns, draft, origin };
   }
 
   start(question: Question, key: string, options: SendOptions) {
     if (this.active) throw new Error('Busy');
+    const { source, thread, id, text } = question;
+    const context = this.turns(thread);
+    if (source) {
+      const index = context.findIndex((turn) => turn.id === source);
+      if (index < 0) throw new Error('Unknown branch source');
+      context.length = index;
+    }
     const messages: Message[] = [];
-    for (const turn of this.turns(question.thread)) {
+    for (const turn of context) {
       if (turn.status === 'complete') {
         messages.push(
           { role: 'user', content: turn.text },
@@ -111,7 +157,9 @@ export class Chat {
     }
     messages.push({ role: 'user', content: question.text });
     const turn: Turn = {
-      ...question,
+      thread: source ? randomUUID() : thread,
+      id,
+      text,
       model: options.model,
       search: options.web ? { status: 'enabled', sources: [] } : null,
       answer: '',
@@ -124,9 +172,16 @@ export class Chat {
       this.db
         .prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(turn.id, turn.thread, turn.text, turn.model, '', turn.status, '', turn.created);
-      this.db
-        .prepare('DELETE FROM drafts WHERE thread=? AND id=? AND text=?')
-        .run(turn.thread, turn.id, turn.text);
+      if (source) {
+        this.db.prepare('INSERT INTO branches VALUES (?,?,?)').run(turn.thread, thread, source);
+        this.db
+          .prepare('DELETE FROM edits WHERE thread=? AND id=? AND text=?')
+          .run(thread, id, text);
+      } else {
+        this.db
+          .prepare('DELETE FROM drafts WHERE thread=? AND id=? AND text=?')
+          .run(thread, id, text);
+      }
       if (turn.search)
         this.db
           .prepare('INSERT INTO turn_search VALUES (?,?)')
@@ -140,6 +195,7 @@ export class Chat {
     this.active = { turn, controller };
     this.notify(turn);
     void this.generate(turn, key, messages, controller.signal);
+    return turn.thread;
   }
 
   private checkpoint(turn: Turn) {

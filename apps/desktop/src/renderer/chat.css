@@ -82,6 +82,37 @@
   margin-left: auto;
   border-radius: 16px 16px 4px 16px;
 }
+.prompt[aria-current="true"] {
+  outline: 1px solid var(--accent);
+}
+.turn-actions,
+.edit-heading {
+  font-size: 13px;
+  color: var(--soft);
+  gap: 6px;
+}
+.turn-actions :where(button) {
+  gap: 5px;
+  padding: 6px;
+}
+.turn-actions :where(button:disabled) {
+  opacity: 0.5;
+}
+.turn-actions .lucide,
+.edit-heading .lucide {
+  width: 14px;
+  height: 14px;
+}
+.turn-actions :where(button:hover),
+.chat-tools .origin,
+.edit-heading {
+  color: var(--accent);
+}
+.edit-heading {
+  border-bottom: 1px solid var(--line);
+  padding: 0 4px 4px;
+  margin-bottom: 8px;
+}
 .speaker {
   margin: 24px 0 10px;
   font: 15px var(--serif);
