@@ -32,6 +32,8 @@
 
 ## 桌面开发版的实现范围
 
+[窗口布局](../apps/desktop/src/main/layout.ts) 由主进程在关闭时写入当前用户数据目录的 `window.json`，记录普通窗口的边界和最大化状态。再次启动时根据显示器可用区域校正边界。Windows 在非整数缩放时会向外取整，用户未调整窗口时复用已保存的尺寸，避免逐次放大。配置损坏时按默认尺寸启动。
+
 [工作区](../apps/desktop/src/renderer/Workspace.tsx) 统一布局标题栏、导航、主内容与可选面板。Electron 保留系统窗口按钮，页面根据系统预留区排列操作。阅读时的摘录使用 Markdown 引用和来源文件名，复用随手记的草稿与保存流程。文件名只记录摘录当时的位置。后续书籍引用需要资料 ID、版本和格式对应的定位信息，重排版后仍可核对原段。
 
 [桌面设计](design/DESIGN.md) 定义可折叠工作区、统一输入区和外观。沿用现有 CSS 变量与原生控件，通过 [Lucide](https://lucide.dev/)（ISC）提供可缩放图标，用 [jsdiff](https://www.npmjs.com/package/diff)（BSD-3-Clause）做行差异。主进程用 [Zod](https://zod.dev/)（MIT）校验输入并[串行处理资料库请求](../apps/desktop/src/main/workspace.ts)。
@@ -41,6 +43,8 @@
 当前通过 ALTER 创建的文件头标识跟踪移动，普通外部文件按相对路径登记。比较仅覆盖最近一次观察到的正文变化。多版本历史、更复杂的元数据归属、跨端迁移和完整备份属于下文的长期设计。
 
 ## 第一阶段对话
+
+回答结束后，[rehype-highlight](https://www.npmjs.com/package/rehype-highlight)（MIT）通过 lowlight（MIT）和 highlight.js（BSD-3-Clause）在现有 Markdown 语法树中标注代码，渲染白名单仅为高亮增加 span。语法随应用打包，按代码块的语言标记选择，缺失或未知时展示原文。复制代码读取代码块的纯文本，复制整个回答仍取原始 Markdown。
 
 [主进程服务](../apps/desktop/src/main/workspace.ts) 校验消息、会话和操作 ID。密钥设置、读取和发送按顺序受理，流式响应在队列外处理，允许随时停止。每次替换或移除密钥时终止进行中的生成。[密钥存储](../apps/desktop/src/main/credentials.ts) 使用 Electron [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 的异步接口，Windows 由 DPAPI 保护。先写入密文临时文件再替换，安全存储不可用时拒绝保存和发送。设置页只读取配置状态。
 

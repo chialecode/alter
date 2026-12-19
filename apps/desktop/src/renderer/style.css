@@ -97,7 +97,7 @@ small,
   --rail-width: clamp(210px, 22vw, 256px);
   --controls-left: env(titlebar-area-x, 0px);
   --controls-width: env(titlebar-area-width, calc(100% - 144px));
-  --bar-height: max(44px, env(titlebar-area-height, 44px));
+  --bar-height: max(52px, env(titlebar-area-height, 52px));
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
   grid-template-rows: var(--bar-height) minmax(0, 1fr);
@@ -171,7 +171,7 @@ aside {
   grid-column: 1;
   background: var(--rail);
   border-right: 1px solid var(--line);
-  padding: 20px 12px 12px;
+  padding: 12px;
   user-select: none;
   overflow: auto;
 }
@@ -180,24 +180,25 @@ aside {
 }
 h1 {
   font:
-    19px Georgia,
+    18px / 1 Georgia,
     serif;
   letter-spacing: 0.13em;
   display: flex;
   align-items: center;
   width: calc(var(--rail-width) - var(--controls-left));
   flex: none;
-  padding-left: clamp(10px, calc(24px - var(--controls-left)), 24px);
+  padding-left: max(10px, calc(19px - var(--controls-left)));
   border-right: 1px solid var(--line);
   color: var(--ink);
-  gap: 10px;
+  gap: 6px;
 }
 .folded h1 {
   display: none;
 }
 .mark {
-  width: 22px;
-  height: 22px;
+  flex: none;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
   margin-left: 7px;
   background: linear-gradient(145deg, var(--glow), var(--accent));

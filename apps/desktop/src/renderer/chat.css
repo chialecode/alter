@@ -436,7 +436,7 @@
 .chat .reply {
   white-space: normal;
 }
-.reply :is(p, ol, ul, blockquote, pre, h4) {
+.reply :is(p, ol, ul, blockquote, .code-block, h4) {
   margin: 0 0 0.75em;
 }
 .reply :is(ol, ul) {
@@ -451,19 +451,71 @@
   color: var(--soft);
 }
 .reply code {
+  font-family: Consolas, "SFMono-Regular", monospace;
   font-size: 0.92em;
   background: var(--rail);
   border-radius: 5px;
   padding: 2px 4px;
 }
+.code-block {
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.code-block .turn-actions {
+  margin: 0;
+  padding: 3px 8px 3px 16px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.code-block .turn-actions > :where(span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100% - 40px);
+}
+.code-block :where(button)::after,
+.code-block [role="status"] {
+  left: auto;
+  right: calc(anchor(left) + 6px);
+  top: anchor(center);
+  transform: translateY(-50%);
+}
 .reply pre {
+  margin: 0;
   overflow: auto;
   padding: 12px 16px;
-  background: var(--rail);
-  border-radius: 12px;
+  font-size: 15px;
+  line-height: 1.6;
+  tab-size: 4;
 }
 .reply pre code {
   padding: 0;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-name {
+  color: light-dark(#983c26, #ffab86);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-attr {
+  color: light-dark(#23644c, #a0d5ad);
+}
+.hljs-title,
+.hljs-built_in,
+.hljs-type {
+  color: light-dark(#345a88, #9ac6f5);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-variable {
+  color: light-dark(#77467e, #d3abe2);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--soft);
+  font-style: italic;
 }
 .web-status,
 .sources {

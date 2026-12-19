@@ -17,6 +17,7 @@ const target = packaged ? 'Windows package' : 'local build';
 it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinished }) => {
   const profile = await mkdtemp(join(tmpdir(), 'alter-smoke-'));
   onTestFinished(() => rm(profile, { recursive: true, force: true, maxRetries: 3 }));
+  await writeFile(join(profile, 'window.json'), '{');
 
   const executablePath: string = packaged
     ? join(import.meta.dirname, '..', 'dist', 'win-unpacked', `${productName}.exe`)
@@ -81,6 +82,12 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   await page.keyboard.press('Control+b');
   expect(await page.locator('aside').isVisible()).toBe(false);
   await page.keyboard.press('Control+b');
+  const normalBounds = await application.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (!window) throw new Error('Missing window');
+    window.setSize(900, 624);
+    return window.getBounds();
+  });
   await application.close();
 
   application = await launch();
@@ -88,6 +95,12 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   await reopened.context().setOffline(true);
   reopened.setDefaultTimeout(4000);
   await reopened.getByText('草稿已保存').waitFor();
+  const bounds = await application.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.getBounds(),
+  );
+  for (const key of ['width', 'height', 'x', 'y'] as const) {
+    expect(Math.abs((bounds?.[key] ?? 0) - normalBounds[key])).toBeLessThanOrEqual(1);
+  }
   expect(await reopened.getByLabel('记录内容').inputValue()).toBe(`${original}\n`);
   await reopened.getByRole('button', { name: '设置', exact: true }).click();
   expect(await reopened.getByLabel('外观').inputValue()).toBe('dark');
@@ -164,6 +177,16 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
     true,
   );
 
+  if (process.platform === 'win32') {
+    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.maximize());
+    await expect
+      .poll(() =>
+        application.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]?.isMaximized(),
+        ),
+      )
+      .toBe(true);
+  }
   await application.close();
   application = await launch();
   const restored = await application.firstWindow({ timeout: 5000 });
@@ -180,6 +203,16 @@ it(`opens the ${target} in an isolated Electron profile`, async ({ onTestFinishe
   await restored.locator('.entry').click();
   expect(await restored.locator('.added').innerText()).toContain('树影落在湖面。');
   if (process.platform === 'win32') {
+    expect(
+      await application.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]?.isMaximized(),
+      ),
+    ).toBe(true);
+    await application.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window?.unmaximize();
+      window?.setSize(960, 680);
+    });
     await checkChat(application, restored, profile);
     await application.close();
     application = await launch();

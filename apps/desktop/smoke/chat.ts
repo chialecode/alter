@@ -33,7 +33,18 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
               ],
             }
           : {};
-      const content = requests.length > 4 ? `回答 ${requests.length}` : '**你好，春天。**';
+      let content = requests.length > 4 ? `回答 ${requests.length}` : '**你好，春天。**';
+      if (requests.length === 12) {
+        content = [
+          '示例',
+          '~~~ts',
+          'const label = "<tag>";',
+          '~~~',
+          '~~~unknown-lang',
+          '<img src="test">',
+          '~~~',
+        ].join('\n');
+      }
       const data = JSON.stringify({
         choices: [
           {
@@ -242,6 +253,20 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await original.click();
   await page.getByText('回答 6', { exact: true }).waitFor();
   expect(await input.inputValue()).toBe('原对话的私有草稿');
+  await page.getByText('新对话', { exact: true }).click();
+  await page.getByText('想聊点什么？').waitFor();
+  await submit('代码示例', '示例');
+  await page.locator('pre .hljs-keyword').waitFor();
+  expect(await page.locator('pre .hljs-keyword').textContent()).toBe('const');
+  expect(await page.locator('pre').last().innerText()).toContain('<img src="test">');
+  expect(await page.locator('.reply img').count()).toBe(0);
+  await page.getByLabel('复制代码').first().click();
+  expect(await page.evaluate(() => Reflect.get(window, 'copiedAnswer'))).toBe(
+    'const label = "<tag>";',
+  );
+  await page.getByLabel('对话历史').click();
+  await page.locator('.history-item').filter({ hasText: '回答 6' }).click();
+  await page.getByText('回答 6', { exact: true }).waitFor();
   await page.getByLabel('模型设置', { exact: true }).click();
   expect(await page.locator('#provider-key').inputValue()).toBe('');
   await page.getByText('移除密钥').click();
@@ -265,5 +290,5 @@ export async function checkChat(application: ElectronApplication, page: Page, pr
   await page.locator('.preferences').waitFor({ state: 'hidden' });
   await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
   expect((await readFile(join(profile, 'conversations.sqlite'))).includes(key)).toBe(false);
-  expect(await requests()).toHaveLength(11);
+  expect(await requests()).toHaveLength(12);
 }

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
+import { rememberLayout } from './layout';
 import { registerWorkspace } from './workspace';
 
 if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
@@ -13,7 +14,7 @@ if (process.platform === 'win32' && app.isPackaged) {
 
 function overlay() {
   return {
-    height: 44,
+    height: 52,
     color: '#00000000',
     symbolColor: nativeTheme.shouldUseDarkColors ? '#f1eee6' : '#292922',
   };
@@ -60,7 +61,7 @@ async function openWindow() {
     });
     if (choice === 1) event.preventDefault();
   });
-  window.once('ready-to-show', () => window.show());
+  rememberLayout(window);
 
   const devServer = process.env.ELECTRON_RENDERER_URL;
   if (!app.isPackaged && process.env.NODE_ENV === 'development' && devServer) {

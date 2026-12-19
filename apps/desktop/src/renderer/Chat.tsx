@@ -1,7 +1,5 @@
 import {
   ArrowUp,
-  Check,
-  Copy,
   Settings as Gear,
   GitBranch,
   Globe,
@@ -16,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ChatView, type Model, models, type Question, type Turn } from '../shared/workspace';
 import { History } from './History';
 import { Landscape } from './Landscape';
-import { Reply } from './Reply';
+import { CopyButton, Reply } from './Reply';
 import { ModelPicker, type Preferences } from './Settings';
 import './chat.css';
 
@@ -28,29 +26,6 @@ function updateTurn(view: ChatView, turn: Turn): ChatView {
 
 function branchQuestion(thread: string, turn: Turn): Question {
   return { thread, source: turn.id, id: crypto.randomUUID(), text: turn.text };
-}
-
-function CopyReply({ answer }: { answer: string }) {
-  const [feedback, setFeedback] = useState('');
-  useEffect(() => {
-    if (!feedback) return;
-    const timer = setTimeout(() => setFeedback(''), 1800);
-    return () => clearTimeout(timer);
-  }, [feedback]);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(answer);
-      setFeedback('已复制');
-    } catch {
-      setFeedback('复制失败，请手动选择文本');
-    }
-  }
-  return (
-    <button type="button" aria-label="复制回答" onClick={copy}>
-      {feedback === '已复制' ? <Check /> : <Copy />}
-      {feedback && <span role="status">{feedback}</span>}
-    </button>
-  );
 }
 
 export function Chat({
@@ -359,7 +334,7 @@ export function Chat({
                     )}
                     {turn.answer && turn.status !== 'streaming' && (
                       <div className="row turn-actions">
-                        <CopyReply answer={turn.answer} />
+                        <CopyButton label="复制回答" text={() => turn.answer} />
                         {turn.status === 'complete' && !source && (
                           <button
                             type="button"
