@@ -93,12 +93,13 @@ pnpm dev
 
 正常关闭窗口后，再次启动会恢复上次的窗口大小、位置和最大化状态。侧栏的展开或收起偏好随当前用户数据目录保存。
 
-按上面的步骤准备依赖和 Electron，关闭正在运行的开发窗口和上次的解包程序，运行 `pnpm verify:win`。首次打包时 electron-builder 需要下载并缓存 7-Zip、NSIS 及其资源。打包命令仅在本机生成未签名产物。
+按上面的步骤准备依赖和 Electron。等待回答结束、草稿保存后退出 ALTER。首次打包时 electron-builder 需要下载并缓存 7-Zip、NSIS 及其资源。打包命令在本机生成未签名产物。
 
-- 直接运行 `apps/desktop/dist/win-unpacked/ALTER.exe`。复制到其他电脑时一并带上整个 `win-unpacked` 目录。
-- 首次安装和后续更新都运行 `apps/desktop/dist/ALTER-Setup-<版本>-x64.exe`。等待回答结束、草稿保存后正常退出 ALTER，再用同一用户直接覆盖安装。安装向导默认选择当前用户，卸载配置保留用户数据。
+- 已安装的电脑从干净的 `local` 分支更新。递增桌面版本并提交后，运行 `python scripts/local_install.py install`。脚本检查已装提交和默认资料库，再运行 `pnpm verify:win` 和静默安装。完成后从开始菜单打开 ALTER，核对侧栏版本号和启动结果。使用自定义 `--user-data-dir` 时另行核对该目录的兼容性。
+- 只试用解包版本时，运行 `pnpm verify:win`，再用独立的 `--user-data-dir` 运行 `apps/desktop/dist/win-unpacked/ALTER.exe`。复制到其他电脑时一并带上整个 `win-unpacked` 目录。
+- 全新电脑经确认没有旧资料后，从干净的 `local` 执行 `pnpm verify:win`，用 `apps/desktop/dist/ALTER-Setup-<版本>-x64.exe` 安装到当前用户。启动一次，核对版本和资料库，再用 `python scripts/local_install.py init` 建立安装基线。卸载配置保留用户数据。
 
-在 PowerShell 中可用以下命令静默安装刚验证的版本。完成后从开始菜单打开 ALTER，核对侧栏版本号。
+仅首次安装时可在 PowerShell 中静默执行刚验证的安装包。
 
 ```powershell
 $version = (Get-Content -Raw -Encoding utf8 apps/desktop/package.json | ConvertFrom-Json).version

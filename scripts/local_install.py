@@ -1,0 +1,218 @@
+"""ALTER 的 Windows 本机交付入口。默认只检查。依赖 Python 3.12 和 Git。"""
+
+import argparse
+import hashlib
+import json
+import msvcrt
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import winreg
+from contextlib import closing
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = Path(os.environ["LOCALAPPDATA"])
+CHANNEL = "ALTER"
+PROGRAM = DATA / "Programs" / CHANNEL
+USER_VERSION = "PRAGMA user_version"
+# Database, source of the supported version, declaration, read-only query.
+SCHEMAS = [
+    ("workspace.sqlite", "apps/desktop/src/main/vault.ts", r"PRAGMA user_version = (\d+);", USER_VERSION),
+    ("conversations.sqlite", "apps/desktop/src/main/chat.ts", r"PRAGMA user_version = (\d+);", USER_VERSION),
+]
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def git(*args):
+    result = subprocess.run(["git", "-C", ROOT, *args], capture_output=True, encoding="utf-8", check=False)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"git {args[0]} 失败")
+    return result.stdout.strip()
+
+
+def revision(ref):
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def installed_version():
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\82fb8990-216e-5d2a-98d9-9bd208bd49ba"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as entry:
+        return winreg.QueryValueEx(entry, "DisplayVersion")[0]
+
+
+def installed_files():
+    exe = PROGRAM / "ALTER.exe"
+    require(exe.is_file(), "已安装的程序文件缺失")
+    return {"channel": CHANNEL, "version": installed_version(), "sha256": digest(PROGRAM / "resources/app.asar")}
+
+
+def verified_install(head, *, initial=False):
+    state = installed_files()
+    version = state["version"]
+    desktop = ROOT / "apps/desktop"
+    require(read_json(desktop / "package.json")["version"] == version, "ALTER 桌面版本不匹配")
+    require(
+        digest(desktop / "dist/win-unpacked/resources/app.asar") == state["sha256"], "ALTER 安装文件与构建产物不一致"
+    )
+    # The original installer has no commit field. Preserve this distinction in the local record.
+    return dict(state, commit=head, inferred=initial)
+
+
+def schema_checks(candidate):
+    details = []
+    for filename, source, pattern, query in SCHEMAS:
+        try:
+            declaration = git("show", candidate + ":" + source)
+        except ValueError as exc:
+            raise ValueError(f"候选提交无法读取 {filename} 对应的版本声明 {source}") from exc
+        values = re.findall(pattern, declaration, re.MULTILINE)
+        require(len(values) == 1, f"请复核 {source} 的数据库版本声明")
+        maximum = int(values[0])
+        db = DATA / CHANNEL / filename
+        require(db.is_file(), f"{filename} 路径需核实")
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            row = conn.execute(query).fetchone()
+        require(row and row[0] is not None, f"{filename} 版本未知")
+        actual = int(row[0])
+        require(0 < actual <= maximum, f"{filename} 实际 v{actual}，候选支持 v{maximum}")
+        details.append(f"{db.name} {actual}/{maximum}")
+    return ", ".join(details)
+
+
+def check(state, candidate):
+    issues = []
+    schemas = ""
+    previous = state["commit"]
+    require(re.fullmatch(r"[0-9a-f]{40}", previous), "安装基线缺少完整提交号")
+    if subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", previous, candidate], check=False).returncode:
+        issues.append("没有包含已装提交 " + previous[:10])
+    try:
+        schemas = schema_checks(candidate)
+    except (ValueError, sqlite3.Error) as exc:
+        issues.append(str(exc))
+    require(not issues, "，".join(issues))
+    return schemas
+
+
+def clean_local(head):
+    require(git("branch", "--show-current") == "local" and revision("HEAD") == head, "请先整合到 local 并复核提交")
+    require(not git("status", "--porcelain"), "工作树有未提交变更")
+
+
+def install(old, head, target):
+    require(old["commit"] != head, "此提交已安装")
+    version = read_json(ROOT / "apps/desktop/package.json")["version"]
+    require(tuple(map(int, version.split("."))) > tuple(map(int, old["version"].split("."))), "桌面交付请先递增版本")
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "pnpm verify:win; exit $LASTEXITCODE"],
+        cwd=ROOT,
+        check=True,
+        creationflags=flags,
+    )
+    subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "if (Get-Process ALTER -ErrorAction SilentlyContinue) { throw 'ALTER is running' }",
+        ],
+        cwd=ROOT,
+        check=True,
+        creationflags=flags,
+    )
+    command = [ROOT / f"apps/desktop/dist/ALTER-Setup-{version}-x64.exe", "/S", "/currentuser"]
+    clean_local(head)
+    require(old == read_baseline(target), "构建期间安装基线已变更")
+    check(old, head)
+    subprocess.run(command, cwd=ROOT, check=True, creationflags=flags)
+    clean_local(head)
+    return verified_install(head)
+
+
+def read_baseline(target):
+    require(target.is_file(), "找不到安装基线。已装版本请先核对安装来源再执行 init")
+    state = read_json(target)
+    require(
+        all(state.get(k) == v for k, v in installed_files().items()),
+        "安装已变化，请复核现场与成功回执后用 sync 同步基线",
+    )
+    return state
+
+
+def process(action, ref):
+    head = revision(ref)
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    target = common / "local-install.json"
+    if action == "check":
+        state = read_baseline(target)
+        schemas = check(state, head)
+    else:
+        with (common / "local-install.lock").open("a+b") as lock:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise ValueError("同一项目的交付锁不可用，请核实并发安装") from exc
+            clean_local(head)
+            if action == "init":
+                require(not target.exists(), "已建立基线")
+                state = verified_install(head, initial=True)
+            elif action == "sync":
+                previous = read_json(target)
+                check(previous, head)
+                state = verified_install(head, initial=True)
+                require(
+                    state["sha256"] != previous["sha256"] or state["version"] != previous["version"],
+                    "安装文件和版本与已记录的基线相同",
+                )
+            else:
+                old = read_baseline(target)
+                check(old, head)
+                state = install(old, head, target)
+            schemas = check(state, head)
+            clean_local(head)
+            temp = target.with_suffix(".tmp")
+            temp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+            temp.replace(target)
+    evidence = "推定" if state.get("inferred") else "回执"
+    print(f"{CHANNEL}  {state['version']}  {evidence} {state['commit'][:10]} -> {ref} {head[:10]}  {schemas}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["check", "init", "install", "sync"], nargs="?", default="check")
+    parser.add_argument("--ref", default="HEAD", help="只读比较另一个本地提交或分支")
+    args = parser.parse_args()
+    if args.action != "check" and args.ref != "HEAD":
+        parser.error("初始化、同步和交付须从 local 的 HEAD 执行")
+    try:
+        process(args.action, args.ref)
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+        print(f"{CHANNEL}  停止  {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    sys.exit(main())
