@@ -112,7 +112,7 @@ def check(state, candidate):
 
 
 def clean_local(head):
-    require(git("branch", "--show-current") == "local" and revision("HEAD") == head, "请先整合到 local 并复核提交")
+    require(git("branch", "--show-current") == "main" and revision("HEAD") == head, "请先整合到 main 并复核提交")
     require(not git("status", "--porcelain"), "工作树有未提交变更")
 
 
@@ -161,12 +161,13 @@ def read_baseline(target):
 def process(action, ref):
     head = revision(ref)
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
-    target = common / "local-install.json"
+    target = common / "local/install/baseline.json"
     if action == "check":
         state = read_baseline(target)
         schemas = check(state, head)
     else:
-        with (common / "local-install.lock").open("a+b") as lock:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with (target.parent / "install.lock").open("a+b") as lock:
             try:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as exc:
@@ -202,7 +203,7 @@ def main():
     parser.add_argument("--ref", default="HEAD", help="只读比较另一个本地提交或分支")
     args = parser.parse_args()
     if args.action != "check" and args.ref != "HEAD":
-        parser.error("初始化、同步和交付须从 local 的 HEAD 执行")
+        parser.error("初始化、同步和交付须从 main 的 HEAD 执行")
     try:
         process(args.action, args.ref)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, subprocess.CalledProcessError) as exc:
