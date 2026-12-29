@@ -6,6 +6,7 @@ import json
 import msvcrt
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -121,8 +122,10 @@ def install(old, head, target):
     version = read_json(ROOT / "apps/desktop/package.json")["version"]
     require(tuple(map(int, version.split("."))) > tuple(map(int, old["version"].split("."))), "桌面交付请先递增版本")
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    pnpm = shutil.which("pnpm.cmd")
+    require(pnpm, "未找到 pnpm.cmd")
     subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "pnpm verify:win; exit $LASTEXITCODE"],
+        [pnpm, "verify:win"],
         cwd=ROOT,
         check=True,
         creationflags=flags,
@@ -140,6 +143,7 @@ def install(old, head, target):
         creationflags=flags,
     )
     command = [ROOT / f"apps/desktop/dist/ALTER-Setup-{version}-x64.exe", "/S", "/currentuser"]
+    require(command[0].is_file(), "缺少本次版本的安装程序")
     clean_local(head)
     require(old == read_baseline(target), "构建期间安装基线已变更")
     check(old, head)
