@@ -16,8 +16,8 @@
   },
   "dependencies": {
     "diff": "9.0.0",
-    "eventsource-parser": "4.1.3",
-    "lucide-react": "1.94.0",
+    "eventsource-parser": "4.1.4",
+    "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
@@ -27,11 +27,11 @@
   "devDependencies": {
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
-    "electron": "45.7.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "playwright-core": "1.66.1",
-    "vite": "8.4.4"
+    "vite": "8.4.6"
   }
 }
